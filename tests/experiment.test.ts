@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { listAbTasks, runAbMatrix } from '../src/server/ab.js';
+import type { AbResult } from '../src/server/ab.js';
+import { AB_TASK_TITLES } from '../src/server/ab.js';
+
+async function fakeTaskDir(): Promise<string> {
+  const root = await mkdtemp(path.join(tmpdir(), 'harness-ab-'));
+  const tasks = path.join(root, 'tasks');
+  for (const name of ['alpha', 'beta']) {
+    await mkdir(path.join(tasks, name), { recursive: true });
+    await writeFile(path.join(tasks, name, 'task.md'), 'do it\n');
+    // A verifier that always fails: a run without a working provider must not pass.
+    await writeFile(path.join(tasks, name, 'verify.sh'), 'exit 1\n');
+  }
+  return root;
+}
+
+test('listAbTasks returns ids plus human titles', async () => {
+  const abDir = await fakeTaskDir();
+  try {
+    const tasks = await listAbTasks(abDir);
+    assert.deepEqual(tasks.map((t) => t.id), ['alpha', 'beta']);
+    assert.ok(Object.keys(AB_TASK_TITLES).length >= 5);
+  } finally {
+    await rm(abDir, { recursive: true, force: true });
+  }
+});
+
+test('runAbMatrix reports every run and both modes, and respects cancellation', async () => {
+  const abDir = await fakeTaskDir();
+  const workRoot = path.join(abDir, 'work');
+  try {
+    const started: number[] = [];
+    const runs: AbResult[] = [];
+    let done: { results: AbResult[]; costKnown: boolean } | undefined;
+    await runAbMatrix({
+      settings: { apiKey: 'test', models: ['m1'], tasks: ['alpha'], runs: 1 },
+      abDir,
+      workRoot,
+      signal: { aborted: false },
+      progress: {
+        start: ({ total }) => started.push(total),
+        runStart: () => undefined,
+        runEnd: (result) => runs.push(result),
+        done: (result) => (done = result),
+        error: () => undefined,
+      },
+    });
+    assert.deepEqual(started, [2]); // one task x one model x two modes
+    assert.equal(runs.length, 2);
+    assert.deepEqual(runs.map((r) => r.mode).sort(), ['freehand', 'guided']);
+    assert.equal(done?.results.length, 2);
+    // A missing key must surface as a recorded failure, never as an exception here.
+    assert.ok(runs.every((r) => !r.passed));
+  } finally {
+    await rm(abDir, { recursive: true, force: true });
+  }
+});
+
+test('runAbMatrix throws when the signal is already aborted', async () => {
+  const abDir = await fakeTaskDir();
+  try {
+    await assert.rejects(
+      runAbMatrix({
+        settings: { apiKey: 'test', models: ['m1'], tasks: ['alpha'], runs: 1 },
+        abDir,
+        workRoot: path.join(abDir, 'work'),
+        signal: { aborted: true },
+        progress: {
+          start: () => undefined,
+          runStart: () => undefined,
+          runEnd: () => undefined,
+          done: () => undefined,
+          error: () => undefined,
+        },
+      }),
+      /остановлен/i,
+    );
+  } finally {
+    await rm(abDir, { recursive: true, force: true });
+  }
+});

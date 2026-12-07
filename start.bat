@@ -1,26 +1,48 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-title My Assistant
+title Мой помощник
 
+rem --- 1. Node.js ---
 where node >nul 2>nul
 if errorlevel 1 (
-  echo Node.js is not installed. Please install LTS from https://nodejs.org
+  echo.
+  echo  Не найден Node.js - без него программа не запустится.
+  echo.
+  echo  1^) Открой https://nodejs.org
+  echo  2^) Нажми большую кнопку LTS и установи ^(далее-далее-готово^)
+  echo  3^) Закрой это окно и запусти start.bat снова
+  echo.
   pause
   exit /b 1
 )
 
+rem --- 2. первый запуск: компоненты ---
 if not exist "node_modules\tsx" (
-  echo Installing dependencies, please wait...
-  call npm install
+  echo.
+  echo  Первый запуск: устанавливаю компоненты. Это займёт минуту.
+  echo.
+  call npm install --no-audit --no-fund
   if errorlevel 1 goto :fail
 )
 
-node scripts\launch-ui.mjs
+rem --- 3. наш эксперимент живёт в папке lab ---
+if not exist "lab" (
+  if exist "ab\tasks" (
+    echo  Копирую задачи эксперимента в папку lab...
+    mkdir lab 2>nul
+    xcopy "ab\*" "lab\" /E /I /Y >nul
+  )
+)
+
+rem --- 4. запуск ---
+node scripts\launch-ui.mjs --page simple
 if errorlevel 1 goto :fail
 goto :eof
 
 :fail
-echo Failed to start. Please copy this message into chat.
+echo.
+echo  Что-то пошло не так. Скопируй текст выше и отправь его в чат.
+echo.
 pause
 exit /b 1

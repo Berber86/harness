@@ -3,6 +3,15 @@ import { createAppServer } from './app.js';
 const port = Number(process.env.PORT ?? 8787);
 const managed = process.env.HARNESS_MANAGED === '1';
 
+// A local tool must not die because one socket failed: a flaky network or a
+// VPN hiccup used to close the whole app (and the terminal window with it).
+process.on('uncaughtException', (error) => {
+  console.error('Внутренняя ошибка (программа продолжает работать):', error instanceof Error ? error.message : error);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('Внутренняя ошибка (программа продолжает работать):', reason instanceof Error ? reason.message : reason);
+});
+
 const server = createAppServer({
   onRestart: managed
     ? () => {

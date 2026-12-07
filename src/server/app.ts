@@ -40,6 +40,8 @@ import type {
   Usage,
 } from '../index.js';
 import { buildZip } from './zip.js';
+import { listAbTasks, runAbMatrix, saveAbRun } from './ab.js';
+import type { AbResult } from './ab.js';
 import { createLongTimeoutFetch, formatNetworkError } from '../providers/fetch-retry.js';
 import {
   applyGitHubUpdate,
@@ -67,6 +69,8 @@ function describeRuntimePlatform(): string {
 }
 
 export interface AppServerOptions {
+  /** Where the A/B tasks live (`ab/tasks`). */
+  abDir?: string;
   workspaceDir?: string;
   sessionDir?: string;
   webDir?: string;
@@ -389,6 +393,9 @@ export function createAppServer(options: AppServerOptions = {}): http.Server {
   const webDir = options.webDir ?? path.resolve(appDir, 'web');
   const skillsDir = options.skillsDir ?? path.resolve(appDir, 'skills');
   const fetchFn = options.fetchFn ?? fetch;
+  const abDir = options.abDir ?? path.resolve(appDir, 'lab');
+  // One experiment at a time: two browsers running it at once would interleave.
+  let experiment: { controller: AbortController; done: boolean } | null = null;
   const baseURL = (options.baseURL ?? process.env.HYDRA_BASE_URL ?? DEFAULT_BASE_URL).replace(/\/$/, '');
   const systemPrompt = options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT;
   const store = new FileSessionStore(sessionDir);
@@ -487,6 +494,14 @@ export function createAppServer(options: AppServerOptions = {}): http.Server {
       '/index.html': 'index.html',
       '/styles.css': 'styles.css',
       '/app.js': 'app.js',
+      '/exp': 'exp.html',
+      '/exp.html': 'exp.html',
+      '/exp.css': 'exp.css',
+      '/exp.js': 'exp.js',
+      '/simple': 'simple.html',
+      '/simple.html': 'simple.html',
+      '/simple.css': 'simple.css',
+      '/simple.js': 'simple.js',
     };
     const file = allowed[pathname];
     if (!file) {
@@ -532,6 +547,96 @@ export function createAppServer(options: AppServerOptions = {}): http.Server {
       sendJson(res, 200, { models });
     } catch (error) {
       sendJson(res, 502, { error: `Не удалось получить модели: ${formatNetworkError(error).message}` });
+    }
+  }
+
+  /**
+   * Streams an A/B run to the Experiment page. The key arrives per request from
+   * the browser and is never written to disk.
+   */
+  async function handleExperimentRun(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    let body: {
+      apiKey?: string;
+      models?: string[];
+      tasks?: string[];
+      runs?: number;
+      dry?: boolean;
+    };
+    try {
+      body = JSON.parse(await readBody(req)) as typeof body;
+    } catch {
+      sendJson(res, 400, { error: 'Некорректный запрос' });
+      return;
+    }
+    const models = (body.models ?? []).filter((m): m is string => typeof m === 'string' && m.trim().length > 0);
+    if (!models.length) {
+      sendJson(res, 400, { error: 'Выбери хотя бы одну модель' });
+      return;
+    }
+    const tasks = (body.tasks ?? []).filter((t): t is string => typeof t === 'string');
+    if (!body.dry && !body.apiKey?.trim()) {
+      sendJson(res, 400, { error: 'Нужен ключ HydraAI' });
+      return;
+    }
+    if (experiment && !experiment.done) {
+      sendJson(res, 409, { error: 'Эксперимент уже идёт — дождись его конца или нажми «Остановить».' });
+      return;
+    }
+    const current = { controller: new AbortController(), done: false };
+    experiment = current;
+
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    });
+    let finished = false;
+    try {
+      await runAbMatrix({
+        settings: {
+          apiKey: body.apiKey ?? '',
+          models,
+          ...(tasks.length ? { tasks } : {}),
+          runs: body.runs,
+          baseURL,
+        },
+        abDir,
+        workRoot: path.join(appDir, '.harness', 'experiments'),
+        signal: current.controller.signal,
+        progress: {
+          start: (info) => sendSse(res, { type: 'started', runId: info.runId, total: info.total }),
+          runStart: (info) =>
+            sendSse(res, {
+              type: 'run_start',
+              index: info.index,
+              total: info.total,
+              task: info.task,
+              mode: info.mode,
+              model: info.model,
+            }),
+          runEnd: (result: AbResult) => sendSse(res, { type: 'run_end', result }),
+          done: (result) => {
+            finished = true;
+            current.done = true;
+            void saveAbRun(path.join(appDir, '.harness', 'experiments'), result.results).catch(() => undefined);
+            sendSse(res, { type: 'done', result });
+          },
+          error: (message) => {
+            finished = true;
+            current.done = true;
+            sendSse(res, { type: 'error', message });
+          },
+        },
+      });
+    } catch (error) {
+      finished = true;
+      current.done = true;
+      sendSse(res, { type: 'error', message: (error as Error).message });
+    } finally {
+      finished = true;
+      current.done = true;
+      res.end();
     }
   }
 
@@ -888,6 +993,12 @@ export function createAppServer(options: AppServerOptions = {}): http.Server {
             case '/api/models':
               await handleModels(req, res);
               return;
+            case '/api/ab/tasks':
+              sendJson(res, 200, { tasks: await listAbTasks(abDir) });
+              return;
+            case '/api/experiment':
+              sendJson(res, 200, {});
+              return;
             case '/api/roles':
               sendJson(res, 200, { roles: DEFAULT_ROLE_PRESETS });
               return;
@@ -927,6 +1038,16 @@ export function createAppServer(options: AppServerOptions = {}): http.Server {
 
       if (req.method === 'POST') {
         switch (url.pathname) {
+          case '/api/ab/run':
+            await handleExperimentRun(req, res);
+            return;
+          case '/api/ab/cancel': {
+            await readBody(req).catch(() => '');
+            if (experiment && !experiment.done) experiment.controller.abort();
+            experiment = null;
+            sendJson(res, 200, { cancelled: true });
+            return;
+          }
           case '/api/chat':
             await handleChat(req, res);
             return;

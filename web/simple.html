@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Мой помощник — просто</title>
+  <link rel="stylesheet" href="/simple.css">
+</head>
+<body>
+  <header class="bar">
+    <div class="brand"><span class="dot">✦</span> Мой помощник</div>
+    <nav>
+      <a class="nav-link active" href="/simple">Просто</a>
+      <a class="nav-link" href="/">Чат (всё)</a>
+      <a class="nav-link" href="/exp">Эксперимент</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <h1>Что нужно сделать?</h1>
+      <p class="sub">Опиши задачу простыми словами. Помощник сам посмотрит файлы, поменяет что нужно и расскажет, что вышло.</p>
+
+      <ol class="steps">
+        <li class="step" id="step1">
+          <div class="step-head"><span class="num">1</span> Подключение</div>
+          <div class="step-body">
+            <label class="field">
+              <span>Ключ HydraAI <a class="mini-link" href="/">где взять?</a></span>
+              <input id="apiKey" type="password" autocomplete="off" placeholder="sk-hydra-ai-...">
+            </label>
+            <label class="field inline">
+              <input type="checkbox" id="remember"> <span>Запомнить на этом компьютере</span>
+            </label>
+            <p id="keyHint" class="hint"></p>
+          </div>
+        </li>
+
+        <li class="step" id="step2">
+          <div class="step-head"><span class="num">2</span> Задача</div>
+          <div class="step-body">
+            <textarea id="task" rows="3" placeholder="Например: создай файл hello.py, который печатает текущую дату, и запусти его"></textarea>
+            <div class="chips">
+              <button type="button" class="chip" data-task="Создай файл hello.py, который печатает текущую дату, и запусти его">Пример: hello.py</button>
+              <button type="button" class="chip" data-task="Прочитай все файлы в папке и коротко объясни, что они делают">Пример: разобрать папку</button>
+              <button type="button" class="chip" data-task="Найди ошибку в коде и исправь её, потом проверь, что всё работает">Пример: найти ошибку</button>
+            </div>
+          </div>
+        </li>
+
+        <li class="step" id="step3">
+          <div class="step-head"><span class="num">3</span> Модель</div>
+          <div class="step-body">
+            <select id="model">
+              <option value="gidra-code-auto">Gidra Code Auto — надёжнее для кода</option>
+              <option value="hydra-gpt-mini">Hydra GPT Mini — дешевле</option>
+            </select>
+            <p class="hint">Если не знаешь, что выбрать — оставь как есть.</p>
+          </div>
+        </li>
+      </ol>
+
+      <button id="run" class="cta">Поехали →</button>
+
+      <div id="progress" class="progress" hidden>
+        <div class="progress-line"><span class="spinner"></span><span id="progressText">Думаю…</span></div>
+        <pre id="log" class="log"></pre>
+        <button id="stop" class="ghost">Остановить</button>
+      </div>
+
+      <div id="result" class="result" hidden>
+        <div id="resultHead" class="result-head"></div>
+        <div id="resultBody" class="answer"></div>
+        <div class="result-actions">
+          <button id="undo" class="ghost">↩ Отменить изменения</button>
+          <a class="ghost" href="/" id="toChat">Открыть в большом чате</a>
+          <a class="ghost" href="/exp">Сравнить два режима →</a>
+        </div>
+      </div>
+
+      <div id="error" class="error" hidden></div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    Работает только с файлами в папке <code>workspace</code> рядом с программой.
+    Закрыть окно чёрного терминала = выключить помощника.
+  </footer>
+
+  <script src="/simple.js"></script>
+</body>
+</html>

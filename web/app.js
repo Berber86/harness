@@ -1595,3 +1595,9 @@ renderRoles();
 loadSkills();
 loadFiles();
 loadSessions();
+
+// «Просто»-страница открывает нужный чат ссылкой /#session=<id>.
+const linkedSession = /^#session=(.+)$/.exec(location.hash);
+if (linkedSession) {
+  openSession(decodeURIComponent(linkedSession[1]));
+}

@@ -13,6 +13,15 @@ import { createBashTool, createDefaultTools } from '../tools/builtin.js';
 
 export type AgentMode = 'guided' | 'freehand';
 
+/** One model call, as the A/B pages count it. */
+export interface TurnSample {
+  call: number;
+  contextTokens: number;
+  inputTokens: number;
+  outputTokens: number;
+  toolCalls: string[];
+}
+
 export interface Meter {
   turn: number;
   /** Characters and estimated tokens of the context actually sent to the model. */

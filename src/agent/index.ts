@@ -18,4 +18,4 @@ export {
   providerForModel,
   FREEHAND_BASH_DESCRIPTION,
 } from './modes.js';
-export type { AgentMode, Meter, ModeProfile, ModeProfileOptions, PricePerMillion } from './modes.js';
+export type { AgentMode, Meter, ModeProfile, ModeProfileOptions, PricePerMillion, TurnSample } from './modes.js';

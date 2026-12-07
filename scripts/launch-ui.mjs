@@ -3,7 +3,11 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 
 const port = Number(process.env.PORT ?? 8787);
-const url = `http://localhost:${port}`;
+// start.bat / start.command open the simple page by default; --page exp opens the experiment.
+const pageIndex = process.argv.indexOf('--page');
+const page = pageIndex >= 0 ? process.argv[pageIndex + 1] : '';
+const pathname = page && page !== 'chat' ? `/${page}` : '/';
+const url = `http://localhost:${port}${pathname}`;
 const checkUrl = `http://127.0.0.1:${port}/api/roles`;
 
 function openBrowser(targetUrl) {
@@ -36,7 +40,7 @@ async function waitAndOpenBrowser() {
   openBrowser(url);
 }
 
-console.log('Открываю «Мой помощник»...');
+console.log('Открываю «Мой помощник» в браузере...');
 console.log('Это чёрное окно можно свернуть, но не закрывать.');
 
 // If an earlier instance is still running on the port, ask it to exit before starting a fresh one.

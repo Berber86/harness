@@ -1,0 +1,433 @@
+/* Эксперимент: запускает A/B через сервер и показывает результат человеческим языком. */
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  running: false,
+  sessionId: null,
+  controller: null,
+  tasks: [],
+  result: null,
+};
+
+const MODE_LABELS = {
+  guided: 'со всеми подсказками',
+  freehand: 'как в статье',
+};
+
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+}
+
+/* ---------- настройки запоминаются в этом браузере ---------- */
+
+const saved = {
+  key: localStorage.getItem('harness.apiKey') || '',
+  runs: Number(localStorage.getItem('harness.exp.runs') || 1),
+  mini: localStorage.getItem('harness.exp.mini') !== '0',
+  auto: localStorage.getItem('harness.exp.auto') === '1',
+  tasks: JSON.parse(localStorage.getItem('harness.exp.tasks') || 'null'),
+};
+
+function savePrefs() {
+  localStorage.setItem('harness.exp.runs', String(state.runs));
+  localStorage.setItem('harness.exp.mini', $('modelMini').checked ? '1' : '0');
+  localStorage.setItem('harness.exp.auto', $('modelAuto').checked ? '1' : '0');
+  const picked = state.tasks.filter((t) => $('task-' + t.id).checked).map((t) => t.id);
+  localStorage.setItem('harness.exp.tasks', JSON.stringify(picked));
+}
+
+function setStatus(kind, text) {
+  const pill = $('statusPill');
+  pill.className = 'pill pill-' + kind;
+  pill.textContent = text;
+}
+
+/* ---------- шаг 2: настройки ---------- */
+
+async function loadTasks() {
+  try {
+    const response = await fetch('/api/ab/tasks');
+    const data = await response.json();
+    state.tasks = data.tasks || [];
+  } catch {
+    state.tasks = [];
+  }
+  const list = $('taskList');
+  list.innerHTML = '';
+  for (const task of state.tasks) {
+    const label = document.createElement('label');
+    label.className = 'check';
+    label.innerHTML = `<input type="checkbox" id="task-${esc(task.id)}"> <span>${esc(task.title)}</span>`;
+    list.appendChild(label);
+    const chosen = saved.tasks === null ? true : saved.tasks.includes(task.id);
+    label.querySelector('input').checked = chosen;
+  }
+  localizeTaskHints();
+}
+
+function localizeTaskHints() {
+  const hints = {
+    reorder: 'правка в длинном файле',
+    median: 'добавить функцию рядом с другой',
+    lcg: 'точная формула, нужен расчёт',
+    slugify: 'юникод и транслитерация',
+    histogram: 'скрипт + запуск + JSON',
+  };
+  for (const [id, text] of Object.entries(hints)) {
+    const input = $('task-' + id);
+    if (!input) continue;
+    const span = input.closest('label')?.querySelector('span');
+    if (span) span.title = text;
+  }
+}
+
+function selectedModels() {
+  const models = [];
+  if ($('modelMini').checked) models.push('hydra-gpt-mini');
+  if ($('modelAuto').checked) models.push('gidra-code-auto');
+  return models;
+}
+
+function selectedTasks() {
+  return state.tasks.filter((t) => $('task-' + t.id)?.checked).map((t) => t.id);
+}
+
+/* ---------- запуск ---------- */
+
+async function start() {
+  if (state.running) return;
+  $('errorBox').hidden = true;
+
+  const apiKey = $('apiKey').value.trim();
+  if (!apiKey) {
+    showError('Вставь ключ HydraAI в поле выше — он тот же, что в чате.');
+    $('apiKey').focus();
+    return;
+  }
+  const models = selectedModels();
+  if (!models.length) {
+    showError('Выбери хотя бы одну модель.');
+    return;
+  }
+  const tasks = selectedTasks();
+  if (!tasks.length) {
+    showError('Выбери хотя бы одну задачу.');
+    return;
+  }
+
+  localStorage.setItem('harness.apiKey', apiKey);
+  savePrefs();
+
+  state.running = true;
+  state.result = null;
+  $('resultCard').hidden = true;
+  $('progressCard').hidden = false;
+  $('live').innerHTML = '';
+  $('barFill').style.width = '0%';
+  $('progressText').textContent = 'Готовлю задачи…';
+  $('startBtn').disabled = true;
+  $('stopBtn').hidden = false;
+  setStatus('run', 'Идёт эксперимент');
+
+  state.controller = new AbortController();
+  const totalRuns = models.length * state.runs * 2 * tasks.length;
+  let finishedRuns = 0;
+
+  try {
+    const response = await fetch('/api/ab/run', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ apiKey, models, tasks, runs: state.runs }),
+      signal: state.controller.signal,
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || `Сервер ответил ${response.status}`);
+    }
+
+    await readSse(response, (event) => {
+      switch (event.type) {
+        case 'started':
+          state.sessionId = event.runId;
+          $('progressText').textContent = `Всего прогонов: ${event.total}. Идёт первый…`;
+          break;
+        case 'run_start':
+          $('progressText').textContent =
+            `Прогон ${event.index} из ${event.total} · ${MODE_LABELS[event.mode] || event.mode} · ${event.model} · ${event.task}`;
+          break;
+        case 'run_end': {
+          finishedRuns += 1;
+          const percent = Math.round((finishedRuns / totalRuns) * 100);
+          $('barFill').style.width = percent + '%';
+          const row = document.createElement('div');
+          row.className = 'row';
+          row.innerHTML =
+            `<b>${percent}%</b> ${esc(MODE_LABELS[event.result.mode] || event.result.mode)} · ${esc(event.result.model)} · ${esc(event.result.task)}` +
+            ` — <span class="${event.result.passed ? 'ok' : 'bad'}">${event.result.passed ? 'решено' : 'не решено'}</span>`;
+          $('live').appendChild(row);
+          break;
+        }
+        case 'done':
+          state.result = event.result;
+          break;
+        case 'error':
+          throw new Error(event.message);
+      }
+    });
+
+    if (!state.result) throw new Error('Эксперимент закончился без результата.');
+    renderResult(state.result);
+    setStatus('done', 'Готово');
+    $('progressText').textContent = 'Эксперимент завершён. Результат ниже.';
+  } catch (error) {
+    if (state.controller.signal.aborted) {
+      setStatus('stop', 'Остановлено');
+      $('progressText').textContent = 'Ты остановил эксперимент. Уже сделанные прогоны не сохранены.';
+    } else {
+      showError(error.message);
+      setStatus('idle', 'Ошибка');
+    }
+  } finally {
+    state.running = false;
+    $('startBtn').disabled = false;
+    $('stopBtn').hidden = true;
+    state.controller = null;
+  }
+}
+
+async function stop() {
+  if (!state.controller) return;
+  state.controller.abort();
+  if (state.sessionId) {
+    try {
+      await fetch('/api/ab/cancel', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ runId: state.sessionId }),
+      });
+    } catch {
+      // вкладка закрывается вместе с запросом — это нормально
+    }
+  }
+  setStatus('stop', 'Останавливаю…');
+}
+
+function showError(message) {
+  const box = $('errorBox');
+  box.hidden = false;
+  box.textContent = message;
+}
+
+/* ---------- результат ---------- */
+
+function fmt(n, digits = 0) {
+  return Number(n || 0).toLocaleString('ru-RU', { maximumFractionDigits: digits, minimumFractionDigits: digits });
+}
+
+function money(value) {
+  if (value === undefined || value === null) return '—';
+  return '$' + Number(value).toFixed(4);
+}
+
+function groupResults(results) {
+  const groups = new Map();
+  for (const r of results) {
+    const key = r.mode + '|' + r.model;
+    const group = groups.get(key) || { mode: r.mode, model: r.model, rows: [] };
+    group.rows.push(r);
+    groups.set(key, group);
+  }
+  const order = (mode) => (mode === 'guided' ? 0 : 1);
+  return [...groups.values()].sort(
+    (a, b) => order(a.mode) - order(b.mode) || a.model.localeCompare(b.model),
+  );
+}
+
+function stats(group) {
+  const rows = group.rows;
+  const avg = (pick) => rows.reduce((sum, r) => sum + pick(r), 0) / rows.length;
+  const costKnown = rows.every((r) => r.costUsd !== undefined) && rows.some((r) => (r.costUsd || 0) > 0);
+  return {
+    passed: rows.filter((r) => r.passed).length,
+    runs: rows.length,
+    turns: avg((r) => r.turns),
+    context: avg((r) => averageContext(r)),
+    input: avg((r) => r.inputTokens),
+    output: avg((r) => r.outputTokens),
+    cost: rows.reduce((sum, r) => sum + (r.costUsd || 0), 0),
+    costKnown,
+  };
+}
+
+function averageContext(run) {
+  const samples = run.samples || [];
+  if (!samples.length) return 0;
+  return samples.reduce((sum, s) => sum + (s.contextTokens || 0), 0) / samples.length;
+}
+
+function renderResult(result) {
+  $('resultCard').hidden = false;
+  const results = result.results || [];
+  const groups = groupResults(results);
+
+  $('summaryTable').querySelector('tbody').innerHTML = groups
+    .map((group) => {
+      const s = stats(group);
+      return `<tr>
+        <td><b>${esc(MODE_LABELS[group.mode] || group.mode)}</b></td>
+        <td>${esc(group.model)}</td>
+        <td>${s.passed} из ${s.runs}</td>
+        <td>${fmt(s.turns, 1)}</td>
+        <td>${fmt(s.context)}</td>
+        <td>${fmt(s.input)}</td>
+        <td>${fmt(s.output)}</td>
+        <td>${s.costKnown ? money(s.cost) : '—'}</td>
+      </tr>`;
+    })
+    .join('');
+
+  $('detailTable').querySelector('tbody').innerHTML = results
+    .map(
+      (r) => `<tr>
+        <td class="task-cell">${esc(r.task)}</td>
+        <td>${esc(MODE_LABELS[r.mode] || r.mode)}</td>
+        <td>${esc(r.model)}</td>
+        <td>${r.passed ? '<span class="badge-ok">решено</span>' : '<span class="badge-bad">не решено</span>'}</td>
+        <td>${r.turns}</td>
+        <td>${fmt(r.inputTokens)}</td>
+        <td>${fmt(r.outputTokens)}</td>
+        <td>${money(r.costUsd)}</td>
+        <td class="why">${esc((r.error || r.verifyOutput || '').slice(-300))}</td>
+      </tr>`,
+    )
+    .join('');
+
+  $('costNote').textContent = result.costKnown
+    ? ''
+    : 'Стоимость не посчитана: для этой модели не заданы тарифы. Сравнивай по токенам и числу шагов.';
+
+  $('verdict').textContent = buildVerdict(groups);
+  state.lastVerdict = buildVerdict(groups);
+}
+
+function buildVerdict(groups) {
+  const models = [...new Set(groups.map((g) => g.model))];
+  const lines = [];
+  for (const model of models) {
+    const guided = groups.find((g) => g.model === model && g.mode === 'guided');
+    const free = groups.find((g) => g.model === model && g.mode === 'freehand');
+    if (!guided || !free) continue;
+    const g = stats(guided);
+    const f = stats(free);
+
+    const passText =
+      f.passed === g.passed
+        ? `обе упряжки решили одинаково (${f.passed} из ${f.runs})`
+        : f.passed > g.passed
+          ? `«как в статье» решила больше: ${f.passed} против ${g.passed} из ${g.runs}`
+          : `«со всеми подсказками» решила больше: ${g.passed} против ${f.passed} из ${f.runs}`;
+
+    const turnsText =
+      f.turns === g.turns
+        ? `шагов одинаково (${fmt(g.turns, 1)})`
+        : `шагов ${fmt(f.turns, 1)} против ${fmt(g.turns, 1)}`;
+
+    const ctxText = g.context > 0 ? `контекст на шаг ${fmt(f.context)} против ${fmt(g.context)} ткн` : '';
+
+    const costText =
+      g.costKnown && g.cost > 0
+        ? `стоимость ${money(f.cost)} против ${money(g.cost)}`
+        : '';
+
+    lines.push(
+      `Модель ${model}:\n` +
+        `  • ${passText}\n` +
+        `  • ${turnsText}${ctxText ? ', ' + ctxText : ''}${costText ? '\n  • ' + costText : ''}`,
+    );
+  }
+  lines.push(
+    '\nКак это читать: «как в статье» обычно делает контекст меньше (короткий промпт и один инструмент), ' +
+      'но может потратить больше шагов. Решает итоговая стоимость, а не размер промпта.',
+  );
+  return lines.join('\n');
+}
+
+/* ---------- кнопка «скопировать для чата» ---------- */
+
+function copyForChat() {
+  if (!state.result) return;
+  const groups = groupResults(state.result.results || []);
+  const lines = ['Эксперимент harness: guided (все подсказки) против freehand (как в статье).'];
+  for (const group of groups) {
+    const s = stats(group);
+    lines.push(
+      `${group.mode} / ${group.model}: решено ${s.passed}/${s.runs}, ` +
+        `шагов ${s.turns.toFixed(1)}, контекст на шаг ${Math.round(s.context)}, ` +
+        `вход ${Math.round(s.input)}, выход ${Math.round(s.output)}, стоимость ${s.costKnown ? money(s.cost) : '—'}`,
+    );
+  }
+  lines.push('', state.lastVerdict || '');
+  const text = lines.join('\n');
+  navigator.clipboard
+    .writeText(text)
+    .then(() => {
+      $('copyOk').hidden = false;
+      setTimeout(() => ($('copyOk').hidden = true), 2000);
+    })
+    .catch(() => showError('Браузер не разрешил скопировать. Выдели текст результата мышкой.'));
+}
+
+/* ---------- чтение потока событий ---------- */
+
+async function readSse(response, onEvent) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let index;
+    while ((index = buffer.indexOf('\n\n')) >= 0) {
+      const chunk = buffer.slice(0, index);
+      buffer = buffer.slice(index + 2);
+      for (const line of chunk.split('\n')) {
+        if (!line.startsWith('data: ')) continue;
+        try {
+          onEvent(JSON.parse(line.slice(6)));
+        } catch {
+          // пропускаем нечитаемое событие
+        }
+      }
+    }
+  }
+}
+
+/* ---------- старт ---------- */
+
+$('apiKey').value = saved.key;
+$('modelMini').checked = saved.mini;
+$('modelAuto').checked = saved.auto;
+
+for (const button of document.querySelectorAll('#runsPicker .seg')) {
+  if (Number(button.dataset.runs) === saved.runs) {
+    document.querySelectorAll('#runsPicker .seg').forEach((b) => b.classList.remove('active'));
+    button.classList.add('active');
+  }
+  button.addEventListener('click', () => {
+    document.querySelectorAll('#runsPicker .seg').forEach((b) => b.classList.remove('active'));
+    button.classList.add('active');
+    state.runs = Number(button.dataset.runs);
+    savePrefs();
+  });
+}
+state.runs = saved.runs;
+
+$('startBtn').addEventListener('click', start);
+$('stopBtn').addEventListener('click', stop);
+$('copyBtn').addEventListener('click', copyForChat);
+for (const id of ['modelMini', 'modelAuto']) $(id).addEventListener('change', savePrefs);
+
+loadTasks();

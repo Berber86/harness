@@ -337,3 +337,11 @@ code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospac
 
 
 
+
+/* Ссылки на простую страницу и эксперимент (эта страница — режим «всё»). */
+.simple-cta { display: flex; gap: 8px; margin: 0 0 12px; }
+.simple-link {
+  flex: 1; text-align: center; text-decoration: none; font-size: 13px; font-weight: 600;
+  padding: 8px 10px; border-radius: 10px; background: var(--accent-soft); color: var(--accent);
+}
+.simple-link:hover { filter: brightness(0.97); }

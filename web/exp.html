@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Эксперимент — Мой помощник</title>
+  <link rel="stylesheet" href="/exp.css">
+</head>
+<body>
+  <header class="top">
+    <div class="top-left">
+      <a class="back" href="/simple">← Просто</a>
+      <span class="divider"></span>
+      <h1>Эксперимент: два режима на равных</h1>
+    </div>
+    <div class="top-right">
+      <span id="statusPill" class="pill pill-idle">Готово к запуску</span>
+      <button id="stopBtn" class="btn btn-danger" hidden>Остановить</button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="card">
+      <h2>1. Что это</h2>
+      <p class="muted">
+        Одна и та же мышка (модель) решает 5 маленьких задач в двух «упряжках»:
+        <b>«со всеми подсказками»</b> (как сейчас в чате) и <b>«как в статье»</b> (короткая инструкция,
+        один инструмент — командная строка, и модель сама следит за своим контекстом).
+        Всё остальное одинаковое, поэтому разница в результате — это разница режимов.
+      </p>
+      <p class="muted">
+        Задачи скучные и короткие (написать функцию, посчитать статистику), чтобы прогон стоил копейки.
+        Оценка: <b>~5 центов</b> на дешёвой модели, <b>~15 центов</b>, если выберешь обе.
+      </p>
+    </section>
+
+    <section class="card">
+      <h2>2. Настройки</h2>
+      <div class="grid">
+        <label class="field">
+          <span class="label">Ключ HydraAI</span>
+          <input id="apiKey" type="password" autocomplete="off" placeholder="sk-hydra-ai-...">
+          <span class="hint">Тот же, что в чате. Хранится только в этом браузере, в файлы не пишется.</span>
+        </label>
+
+        <div class="field">
+          <span class="label">Модель</span>
+          <div class="checks">
+            <label class="check"><input type="checkbox" id="modelMini" checked> <span>hydra-gpt-mini <em>дешёвая</em></span></label>
+            <label class="check"><input type="checkbox" id="modelAuto"> <span>gidra-code-auto <em>для кода</em></span></label>
+          </div>
+          <span class="hint">Выбери одну или обе.</span>
+        </div>
+
+        <div class="field">
+          <span class="label">Повторы</span>
+          <div class="segmented" id="runsPicker">
+            <button type="button" data-runs="1" class="seg active">1</button>
+            <button type="button" data-runs="2" class="seg">2</button>
+            <button type="button" data-runs="3" class="seg">3</button>
+          </div>
+          <span class="hint">Каждую задачу решаем N раз, чтобы не поверить случайности. 1 — самое дешёвое.</span>
+        </div>
+
+        <div class="field">
+          <span class="label">Задачи</span>
+          <div id="taskList" class="checks tasks"></div>
+          <span class="hint">Можно оставить только одну-две задачи для пробы.</span>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="startBtn" class="btn btn-primary">▶ Запустить эксперимент</button>
+        <span class="muted small">Можно не закрывать вкладку: всё идёт на твоём компьютере.</span>
+      </div>
+      <div id="errorBox" class="error-box" hidden></div>
+    </section>
+
+    <section class="card" id="progressCard" hidden>
+      <h2>3. Прогресс</h2>
+      <div class="bar"><div id="barFill" class="bar-fill"></div></div>
+      <div id="progressText" class="muted small">Пока ничего не запущено.</div>
+      <div id="live" class="live"></div>
+    </section>
+
+    <section class="card" id="resultCard" hidden>
+      <h2>4. Результат</h2>
+      <div id="verdict" class="verdict"></div>
+      <div class="table-wrap">
+        <table id="summaryTable" class="table">
+          <thead>
+            <tr>
+              <th>Режим</th><th>Модель</th><th>Решено</th><th>Шагов</th>
+              <th>Контекст на шаг</th><th>Вход, ткн</th><th>Выход, ткн</th><th>Стоимость</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p id="costNote" class="muted small"></p>
+
+      <h3>По задачам</h3>
+      <div class="table-wrap">
+        <table id="detailTable" class="table">
+          <thead>
+            <tr><th>Задача</th><th>Режим</th><th>Модель</th><th>Итог</th><th>Шагов</th>
+              <th>Вход</th><th>Выход</th><th>Стоимость</th><th>Что сказала проверка</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="actions">
+        <button id="copyBtn" class="btn btn-secondary">Скопировать результат для чата</button>
+        <span id="copyOk" class="muted small" hidden>Скопировано ✓</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Честная оговорка</h2>
+      <p class="muted small">
+        5 задач — это проба, а не соревнование. Вывод «режим А лучше» по ним делать нельзя.
+        Смотреть надо на другое: сколько шагов и токенов тратит каждый режим на твоих моделях —
+        это и есть ответ на вопрос «надо ли давать модели больше свободы».
+      </p>
+    </section>
+  </main>
+
+  <script src="/exp.js"></script>
+</body>
+</html>

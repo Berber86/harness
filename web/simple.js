@@ -99,6 +99,8 @@ async function run() {
 
   let fullText = '';
   let changes = [];
+  let files = [];
+  let usage = null;
 
   try {
     const response = await fetch('/api/chat', {
@@ -145,6 +147,8 @@ async function run() {
           break;
         case 'done':
           changes = event.result.changes || [];
+          files = event.result.files || [];
+          usage = event.result.usage || null;
           if (event.result.stopReason === 'max_turns' && !fullText) {
             fullText = 'Не хватило шагов, чтобы закончить. Напиши задачу чуть точнее — или открой большой чат.';
           }
@@ -165,7 +169,7 @@ async function run() {
     state.controller = null;
     $('run').disabled = false;
     $('progress').hidden = true;
-    if (fullText) showResult(fullText, changes);
+    if (fullText) showResult(fullText, changes, files, usage);
   }
 }
 
@@ -189,7 +193,7 @@ function showError(message) {
 
 /* ---------- результат ---------- */
 
-function showResult(text, changes) {
+function showResult(text, changes, files, usage) {
   const head = $('resultHead');
   const body = $('resultBody');
   const touched = changes.length;
@@ -200,8 +204,35 @@ function showResult(text, changes) {
   body.innerHTML = renderMarkdown(text);
   $('undo').hidden = !state.checkpointId || !touched;
   $('toChat').href = state.sessionId ? `/#session=${encodeURIComponent(state.sessionId)}` : '/';
+  renderMeta(changes, files, usage);
   $('result').hidden = false;
   $('result').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+/* Служебная строка: что изменилось, сколько токенов ушло. Без жаргона. */
+function renderMeta(changes, files, usage) {
+  const parts = [];
+  if (changes.length) {
+    parts.push(
+      'Изменённые файлы: ' +
+        changes
+          .map((c) => {
+            const name = escapeHtml(c.path);
+            return c.before === null ? `<code>${name}</code> (новый)` : `<code>${name}</code>`;
+          })
+          .join(', '),
+    );
+  } else if (files.length) {
+    parts.push('Файлы в папке: ' + files.slice(0, 12).map((f) => `<code>${escapeHtml(f.path)}</code>`).join(', '));
+  }
+  if (usage) {
+    const total = (usage.inputTokens || 0) + (usage.outputTokens || 0);
+    parts.push(`Потрачено примерно ${Number(total).toLocaleString('ru-RU')} токенов (вход + выход).`);
+  }
+  if (state.sessionId) {
+    parts.push(`Разговор сохранён: он откроется в «Чат (всё)» по кнопке ниже.`);
+  }
+  $('meta').innerHTML = parts.length ? parts.map((line) => `<div>${line}</div>`).join('') : '<div>Ничего не менялось.</div>';
 }
 
 $('undo').addEventListener('click', async () => {

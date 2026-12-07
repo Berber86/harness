@@ -454,9 +454,14 @@ async function main(): Promise<void> {
   const config = parseArgs(process.argv.slice(2));
   const tasks = await listTasks(config);
   config.tasks = tasks;
+  // AB_OUT_DIR moves transcripts and sessions out of the repository: they can hold
+  // secrets the model printed, and the results are artifacts, not source.
+  if (process.env.AB_OUT_DIR?.trim()) {
+    config.outDir = path.join(process.env.AB_OUT_DIR.trim(), path.basename(config.outDir));
+    console.log(`Writing results to ${config.outDir} (AB_OUT_DIR).`);
+  }
   const workRoot = path.join(config.outDir, 'work');
   await mkdir(workRoot, { recursive: true });
-  process.env.AB_OUT_DIR = config.outDir;
   const dry = config.dryRun ? await startDryServer() : undefined;
   if (dry) process.env.AB_DRY_ENDPOINT = dry.endpoint;
   if (config.dryRun) {
@@ -498,8 +503,23 @@ async function main(): Promise<void> {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  main().catch(async (error) => {
+  const command = process.argv.includes('--report') ? report : main;
+  command().catch(async (error) => {
     console.error(error);
     process.exitCode = 1;
   });
+}
+
+/** `npm run ab:report` renders the newest run, or AB_OUT_DIR's newest, into a shareable page. */
+async function report(): Promise<void> {
+  const base = process.env.AB_OUT_DIR?.trim() || path.join(HERE, 'results');
+  const dirs = (await readdir(base, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+  const newest = dirs.at(-1);
+  if (!newest) throw new Error(`no runs in ${base}: run "npm run ab" first`);
+  const file = path.join(base, newest, 'runs.json');
+  const data = JSON.parse(await readFile(file, 'utf8')) as { config: RunConfig; results: RunResult[] };
+  const html = htmlReport(data.config, data.results, newest);
+  await writeFile(path.join(base, newest, 'report.html'), html);
+  await writeFile(path.join(HERE, 'report.html'), html);
+  console.log(`Report: ${newest} -> ab/report.html (open it in a browser or share it)`);
 }

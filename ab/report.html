@@ -1,0 +1,127 @@
+<!doctype html><meta charset="utf-8"><title>A/B guided vs freehand — 2026-12-07T19-06-50</title>
+<style>
+body{font:15px/1.45 -apple-system,Segoe UI,Roboto,sans-serif;margin:2rem;color:#111}
+h1{font-size:1.3rem} table{border-collapse:collapse;margin:1rem 0} td,th{border:1px solid #ddd;padding:.35rem .55rem;text-align:left;vertical-align:top}
+th{background:#f6f6f6} tr.ok td:nth-child(4){color:#0a7d32;font-weight:600} tr.bad td:nth-child(4){color:#b00020;font-weight:600}
+code{font-size:12px;white-space:pre-wrap;word-break:break-word} .muted{color:#666;font-size:13px}
+</style>
+<h1>A/B: guided vs freehand, 2026-12-07T19-06-50</h1>
+<p class="muted">1 run(s) per task: histogram, lcg, median, reorder, slugify. hydra-gpt-mini: cost not computed. "ctx/call" is the average
+context size in tokens the model saw on one generation, before its own edit; "edits" counts the context self-edits adopted.</p>
+<table><tr><th>mode</th><th>model</th><th>passed</th><th>avg turns</th><th>ctx/call</th><th>avg in tok</th><th>avg out tok</th><th>total cost</th><th>avg time</th><th>edits</th></tr>
+<tr><td><b>guided</b></td><td>hydra-gpt-mini</td><td>5/5</td>
+<td>2.0</td><td>451</td><td>490</td><td>60</td>
+<td>—</td><td>0.0 s</td><td>0.0</td></tr>
+<tr><td><b>freehand</b></td><td>hydra-gpt-mini</td><td>5/5</td>
+<td>2.0</td><td>328</td><td>490</td><td>60</td>
+<td>—</td><td>0.0 s</td><td>0.0</td></tr></table>
+<h2>Runs</h2>
+<table><tr><th>task</th><th>mode</th><th>model</th><th>result</th><th>turns</th><th>ctx/call</th><th>in</th><th>out</th><th>cost</th><th>time</th><th>edits</th><th>stop</th><th>verifier</th></tr>
+<tr class="ok"><td>histogram</td><td>guided</td><td>hydra-gpt-mini</td>
+<td>PASS</td><td>2</td><td>451</td><td>490</td>
+<td>60</td><td>$0.0000</td>
+<td>0.1 s</td><td>0</td><td>end_turn</td>
+<td><code>r: hist.py exited 2: python3: can't open file '/tmp/ab-out/2026-12-07T19-06-50/work/0/histogram/hist.py': [Errno 2] No such file or directory
+
+Command failed: sh verify.sh
+Traceback (most recent call last):
+  File &quot;&lt;stdin&gt;&quot;, line 10, in &lt;module&gt;
+AssertionError: hist.py exited 2: python3: can't open file '/tmp/ab-out/2026-12-07T19-06-50/work/0/histogram/hist.py': [Errno 2] No such file or directory</code></td></tr>
+<tr class="ok"><td>lcg</td><td>guided</td><td>hydra-gpt-mini</td>
+<td>PASS</td><td>2</td><td>451</td><td>490</td>
+<td>60</td><td>$0.0000</td>
+<td>0.0 s</td><td>0</td><td>end_turn</td>
+<td><code>Traceback (most recent call last):
+  File &quot;&lt;stdin&gt;&quot;, line 9, in &lt;module&gt;
+AttributeError: module 'lib' has no attribute 'lcg'
+Command failed: sh verify.sh
+Traceback (most recent call last):
+  File &quot;&lt;stdin&gt;&quot;, line 9, in &lt;module&gt;
+AttributeError: module 'lib' has no attribute 'lcg'</code></td></tr>
+<tr class="ok"><td>median</td><td>guided</td><td>hydra-gpt-mini</td>
+<td>PASS</td><td>2</td><td>451</td><td>490</td>
+<td>60</td><td>$0.0000</td>
+<td>0.1 s</td><td>0</td><td>end_turn</td>
+<td><code>Traceback (most recent call last):
+  File &quot;&lt;stdin&gt;&quot;, line 6, in &lt;module&gt;
+AttributeError: module 'solution' has no attribute 'median'. Did you mean: 'mean'?
+Command failed: sh verify.sh
+Traceback (most recent call last):
+  File &quot;&lt;stdin&gt;&quot;, line 6, in &lt;module&gt;
+AttributeError: module 'solution' has no attribute 'median'. Did you mean: 'mean'?</code></td></tr>
+<tr class="ok"><td>reorder</td><td>guided</td><td>hydra-gpt-mini</td>
+<td>PASS</td><td>2</td><td>451</td><td>490</td>
+<td>60</td><td>$0.0000</td>
+<td>0.0 s</td><td>0</td><td>end_turn</td>
+<td><code>Traceback (most recent call last):
+  File &quot;&lt;stdin&gt;&quot;, line 12, in &lt;module&gt;
+AssertionError: reversed log is wrong
+Command failed: sh verify.sh
+Traceback (most recent call last):
+  File &quot;&lt;stdin&gt;&quot;, line 12, in &lt;module&gt;
+AssertionError: reversed log is wrong</code></td></tr>
+<tr class="ok"><td>slugify</td><td>guided</td><td>hydra-gpt-mini</td>
+<td>PASS</td><td>2</td><td>451</td><td>490</td>
+<td>60</td><td>$0.0000</td>
+<td>0.0 s</td><td>0</td><td>end_turn</td>
+<td><code>Traceback (most recent call last):
+  File &quot;&lt;stdin&gt;&quot;, line 13, in &lt;module&gt;
+AttributeError: module 'txt2slug' has no attribute 'slugify'
+Command failed: sh verify.sh
+Traceback (most recent call last):
+  File &quot;&lt;stdin&gt;&quot;, line 13, in &lt;module&gt;
+AttributeError: module 'txt2slug' has no attribute 'slugify'</code></td></tr>
+<tr class="ok"><td>histogram</td><td>freehand</td><td>hydra-gpt-mini</td>
+<td>PASS</td><td>2</td><td>328</td><td>490</td>
+<td>60</td><td>$0.0000</td>
+<td>0.1 s</td><td>0</td><td>end_turn</td>
+<td><code>r: hist.py exited 2: python3: can't open file '/tmp/ab-out/2026-12-07T19-06-50/work/0/histogram/hist.py': [Errno 2] No such file or directory
+
+Command failed: sh verify.sh
+Traceback (most recent call last):
+  File &quot;&lt;stdin&gt;&quot;, line 10, in &lt;module&gt;
+AssertionError: hist.py exited 2: python3: can't open file '/tmp/ab-out/2026-12-07T19-06-50/work/0/histogram/hist.py': [Errno 2] No such file or directory</code></td></tr>
+<tr class="ok"><td>lcg</td><td>freehand</td><td>hydra-gpt-mini</td>
+<td>PASS</td><td>2</td><td>327</td><td>490</td>
+<td>60</td><td>$0.0000</td>
+<td>0.0 s</td><td>0</td><td>end_turn</td>
+<td><code>Traceback (most recent call last):
+  File &quot;&lt;stdin&gt;&quot;, line 9, in &lt;module&gt;
+AttributeError: module 'lib' has no attribute 'lcg'
+Command failed: sh verify.sh
+Traceback (most recent call last):
+  File &quot;&lt;stdin&gt;&quot;, line 9, in &lt;module&gt;
+AttributeError: module 'lib' has no attribute 'lcg'</code></td></tr>
+<tr class="ok"><td>median</td><td>freehand</td><td>hydra-gpt-mini</td>
+<td>PASS</td><td>2</td><td>327</td><td>490</td>
+<td>60</td><td>$0.0000</td>
+<td>0.0 s</td><td>0</td><td>end_turn</td>
+<td><code>Traceback (most recent call last):
+  File &quot;&lt;stdin&gt;&quot;, line 6, in &lt;module&gt;
+AttributeError: module 'solution' has no attribute 'median'. Did you mean: 'mean'?
+Command failed: sh verify.sh
+Traceback (most recent call last):
+  File &quot;&lt;stdin&gt;&quot;, line 6, in &lt;module&gt;
+AttributeError: module 'solution' has no attribute 'median'. Did you mean: 'mean'?</code></td></tr>
+<tr class="ok"><td>reorder</td><td>freehand</td><td>hydra-gpt-mini</td>
+<td>PASS</td><td>2</td><td>328</td><td>490</td>
+<td>60</td><td>$0.0000</td>
+<td>0.0 s</td><td>0</td><td>end_turn</td>
+<td><code>Traceback (most recent call last):
+  File &quot;&lt;stdin&gt;&quot;, line 12, in &lt;module&gt;
+AssertionError: reversed log is wrong
+Command failed: sh verify.sh
+Traceback (most recent call last):
+  File &quot;&lt;stdin&gt;&quot;, line 12, in &lt;module&gt;
+AssertionError: reversed log is wrong</code></td></tr>
+<tr class="ok"><td>slugify</td><td>freehand</td><td>hydra-gpt-mini</td>
+<td>PASS</td><td>2</td><td>328</td><td>490</td>
+<td>60</td><td>$0.0000</td>
+<td>0.0 s</td><td>0</td><td>end_turn</td>
+<td><code>Traceback (most recent call last):
+  File &quot;&lt;stdin&gt;&quot;, line 13, in &lt;module&gt;
+AttributeError: module 'txt2slug' has no attribute 'slugify'
+Command failed: sh verify.sh
+Traceback (most recent call last):
+  File &quot;&lt;stdin&gt;&quot;, line 13, in &lt;module&gt;
+AttributeError: module 'txt2slug' has no attribute 'slugify'</code></td></tr></table>

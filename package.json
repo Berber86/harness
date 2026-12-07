@@ -26,7 +26,8 @@
     "basic": "node --import tsx examples/basic.ts",
     "ui": "node --import tsx src/server/index.ts",
     "ab": "node --import tsx ab/run.ts",
-    "ab:dry": "node --import tsx ab/run.ts --dry-run"
+    "ab:dry": "node --import tsx ab/run.ts --dry-run",
+    "ab:report": "node --import tsx ab/run.ts --report"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

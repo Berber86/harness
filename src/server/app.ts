@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -393,7 +394,10 @@ export function createAppServer(options: AppServerOptions = {}): http.Server {
   const webDir = options.webDir ?? path.resolve(appDir, 'web');
   const skillsDir = options.skillsDir ?? path.resolve(appDir, 'skills');
   const fetchFn = options.fetchFn ?? fetch;
-  const abDir = options.abDir ?? path.resolve(appDir, 'lab');
+  // start.bat copies the tasks into `lab` (a folder the user may freely edit);
+  // in a plain checkout or a test run we fall back to the shipped `ab`.
+  const abDir =
+    options.abDir ?? (existsSync(path.resolve(appDir, 'lab')) ? path.resolve(appDir, 'lab') : path.resolve(appDir, 'ab'));
   // One experiment at a time: two browsers running it at once would interleave.
   let experiment: { controller: AbortController; done: boolean } | null = null;
   const baseURL = (options.baseURL ?? process.env.HYDRA_BASE_URL ?? DEFAULT_BASE_URL).replace(/\/$/, '');
@@ -824,6 +828,11 @@ export function createAppServer(options: AppServerOptions = {}): http.Server {
 
     try {
       for await (const event of agent.stream(body.prompt, { signal: controller.signal })) {
+        if (res.destroyed) {
+          // Вкладку закрыли — прекращаем тратить токены, но сессия уже сохранена.
+          controller.abort();
+          break;
+        }
         switch (event.type) {
           case 'run_start':
             break;

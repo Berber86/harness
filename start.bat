@@ -27,11 +27,11 @@ if not exist "node_modules\tsx" (
 )
 
 rem --- 3. наш эксперимент живёт в папке lab ---
-if not exist "lab" (
+if not exist "lab\tasks" (
   if exist "ab\tasks" (
     echo  Копирую задачи эксперимента в папку lab...
     mkdir lab 2>nul
-    xcopy "ab\*" "lab\" /E /I /Y >nul
+    xcopy "ab\tasks" "lab\tasks\" /E /I /Y >nul
   )
 )
 

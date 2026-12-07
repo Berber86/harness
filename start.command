@@ -14,9 +14,9 @@ if [ ! -d node_modules ]; then
   npm install --no-audit --no-fund || exit 1
 fi
 
-if [ ! -d lab ] && [ -d ab/tasks ]; then
+if [ ! -d lab/tasks ] && [ -d ab/tasks ]; then
   echo "Копирую задачи эксперимента в папку lab…"
-  mkdir -p lab && cp -R ab/. lab/
+  mkdir -p lab && cp -R ab/tasks lab/
 fi
 
 node scripts/launch-ui.mjs --page simple

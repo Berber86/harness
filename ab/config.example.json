@@ -1,0 +1,7 @@
+{
+  "_comment": "Prices per 1M tokens, used for the cost columns. Fill in the real HydraAI rates; the run does not fail without them.",
+  "models": [
+    { "id": "hydra-gpt-mini", "provider": "hydra", "price": { "input": 0.15, "output": 0.6 } },
+    { "id": "gidra-code-auto", "provider": "hydra", "price": { "input": 0.5, "output": 1.5 } }
+  ]
+}

@@ -88,6 +88,12 @@ function startChild() {
       setTimeout(startChild, 300);
       return;
     }
+    if (code === 3) {
+      // Ещё одна копия уже работает и слушает порт: просто открой её.
+      console.log('Программа уже запущена — открываю её в браузере.');
+      openBrowser(url);
+      process.exit(0);
+    }
     if (code && code !== 0) {
       console.error(`Программа завершилась с ошибкой (код ${code}).`);
     }

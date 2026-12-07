@@ -36,6 +36,18 @@ server.on('request', (req) => {
   }
 });
 
+server.on('error', (error: NodeJS.ErrnoException) => {
+  if (error.code === 'EADDRINUSE') {
+    // Another copy is already running (the launcher asks it to exit first, but it
+    // may be an older build without /__shutdown). Exiting with a known code lets
+    // start.bat / start.command simply open the browser at the running copy.
+    console.error(`Порт ${port} занят: похоже, «Мой помощник» уже запущен в другом окне.`);
+    process.exit(3);
+  }
+  console.error('Не удалось запустить программу:', error.message);
+  process.exit(1);
+});
+
 server.listen(port, '0.0.0.0', () => {
   console.log(`Мой помощник открыт: http://localhost:${port}`);
 });

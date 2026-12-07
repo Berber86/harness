@@ -996,9 +996,6 @@ export function createAppServer(options: AppServerOptions = {}): http.Server {
             case '/api/ab/tasks':
               sendJson(res, 200, { tasks: await listAbTasks(abDir) });
               return;
-            case '/api/experiment':
-              sendJson(res, 200, {});
-              return;
             case '/api/roles':
               sendJson(res, 200, { roles: DEFAULT_ROLE_PRESETS });
               return;

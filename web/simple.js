@@ -40,6 +40,13 @@ function updateKeyHint() {
   if ($('remember').checked) localStorage.setItem('harness.apiKey', value);
 }
 
+/* модель по умолчанию — дешёвая; выбор помним в этом браузере */
+const storedModel = localStorage.getItem('harness.simple.model');
+if (storedModel) $('model').value = storedModel;
+$('model').addEventListener('change', () => {
+  localStorage.setItem('harness.simple.model', $('model').value);
+});
+
 /* ---------- шаг 2: примеры ---------- */
 
 for (const chip of document.querySelectorAll('.chip')) {

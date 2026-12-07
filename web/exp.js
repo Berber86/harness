@@ -308,8 +308,8 @@ function renderResult(result) {
     ? ''
     : 'Стоимость не посчитана: для этой модели не заданы тарифы. Сравнивай по токенам и числу шагов.';
 
-  $('verdict').textContent = buildVerdict(groups);
   state.lastVerdict = buildVerdict(groups);
+  $('verdict').textContent = state.lastVerdict;
 }
 
 function buildVerdict(groups) {
@@ -382,6 +382,8 @@ function copyForChat() {
 /* ---------- чтение потока событий ---------- */
 
 async function readSse(response, onEvent) {
+  // Ошибки обработчика (например, сервер прислал `error`) обязаны долететь
+  // до внешнего try/catch, поэтому ловим только JSON.parse.
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -395,11 +397,13 @@ async function readSse(response, onEvent) {
       buffer = buffer.slice(index + 2);
       for (const line of chunk.split('\n')) {
         if (!line.startsWith('data: ')) continue;
+        let event;
         try {
-          onEvent(JSON.parse(line.slice(6)));
+          event = JSON.parse(line.slice(6));
         } catch {
-          // пропускаем нечитаемое событие
+          continue; // нечитаемое событие пропускаем
         }
+        onEvent(event);
       }
     }
   }

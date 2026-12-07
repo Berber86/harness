@@ -27,10 +27,12 @@ if not exist "node_modules\tsx" (
 )
 
 rem --- 3. наш эксперимент живёт в папке lab ---
-if not exist "lab\tasks" (
-  if exist "ab\tasks" (
-    echo  Копирую задачи эксперимента в папку lab...
-    mkdir lab 2>nul
+rem Если задачи ещё не скопированы ИЛИ остались старые (verify.sh вместо
+rem verify.py) - копируем заново: на Windows sh и python3 не запускаются.
+if exist "ab\tasks" (
+  if not exist "lab\tasks\median\verify.py" (
+    echo  Готовлю задачи эксперимента ^(папка lab^)...
+    if not exist "lab\tasks" mkdir "lab\tasks" 2>nul
     xcopy "ab\tasks" "lab\tasks\" /E /I /Y >nul
   )
 )

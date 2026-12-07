@@ -59,6 +59,9 @@ import { GUIDED_SYSTEM_PROMPT } from '../agent/guided-prompt.js';
 const DEFAULT_BASE_URL = 'https://api.hydraai.ru/v1';
 const DEFAULT_SYSTEM_PROMPT = GUIDED_SYSTEM_PROMPT;
 
+/** Модели, которые приложение знает без запроса к HydraAI. */
+const KNOWN_MODELS = ['hydra-gpt-mini', 'gidra-code-auto'];
+
 function describeRuntimePlatform(): string {
   if (process.platform === 'win32') {
     return 'Операционная система: Windows (bash запускается в cmd.exe — НЕ используй bash-синтаксис вроде `<<EOF`, `which`, `grep`, `ls`; для Node-проверок используй `node -e "..."` в двойных кавычках или `where`).';
@@ -506,6 +509,7 @@ export function createAppServer(options: AppServerOptions = {}): http.Server {
       '/simple.html': 'simple.html',
       '/simple.css': 'simple.css',
       '/simple.js': 'simple.js',
+      '/models.js': 'models.js',
     };
     const file = allowed[pathname];
     if (!file) {
@@ -528,9 +532,11 @@ export function createAppServer(options: AppServerOptions = {}): http.Server {
       sendJson(res, 200, { models: ['demo-model'] });
       return;
     }
+    // Без ключа всё равно отвечаем: страницы показывают известные имена, чтобы
+    // было из чего выбрать, и разрешают вписать модель руками.
     const apiKey = req.headers['x-api-key'];
     if (typeof apiKey !== 'string' || !apiKey.trim()) {
-      sendJson(res, 400, { error: 'Сначала вставьте ключ HydraAI' });
+      sendJson(res, 200, { models: KNOWN_MODELS, source: 'builtin' });
       return;
     }
     try {
@@ -540,15 +546,26 @@ export function createAppServer(options: AppServerOptions = {}): http.Server {
         signal: AbortSignal.timeout(300_000),
       });
       if (!response.ok) {
-        sendJson(res, response.status, { error: `HydraAI ответил ${response.status}. Проверьте ключ.` });
+        // Статус оставляем ошибочным: большой чат проверяет им ключ. Но список
+      // отдаём в теле, чтобы страницы могли показать хоть что-то.
+      sendJson(res, response.status, {
+        error: `HydraAI ответил ${response.status}. Проверьте ключ.`,
+        models: KNOWN_MODELS,
+        source: 'builtin',
+      });
         return;
       }
       const payload = (await response.json()) as { data?: Array<{ id?: string }> };
-      const models = (payload.data ?? [])
+      const live = (payload.data ?? [])
         .map((entry) => entry.id)
         .filter((id): id is string => typeof id === 'string')
         .slice(0, 300);
-      sendJson(res, 200, { models });
+      // Живой список первым, затем то, что приложение знает само: так даже
+      // узкий ответ провайдера не прячет привычные модели.
+      sendJson(res, 200, {
+        models: [...new Set([...live, ...KNOWN_MODELS])],
+        source: live.length ? 'live' : 'builtin',
+      });
     } catch (error) {
       sendJson(res, 502, { error: `Не удалось получить модели: ${formatNetworkError(error).message}` });
     }
@@ -813,7 +830,7 @@ export function createAppServer(options: AppServerOptions = {}): http.Server {
       connection: 'keep-alive',
       'x-accel-buffering': 'no',
     });
-    sendSse(res, { type: 'started', sessionId: session.id });
+    sendSse(res, { type: 'started', sessionId: session.id, model: leadModel });
     if (skillInvocation) {
       sendSse(res, {
         type: 'skill',

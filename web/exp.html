@@ -44,12 +44,16 @@
         </label>
 
         <div class="field">
-          <span class="label">Модель</span>
-          <div class="checks">
-            <label class="check"><input type="checkbox" id="modelMini" checked> <span>hydra-gpt-mini <em>дешёвая</em></span></label>
-            <label class="check"><input type="checkbox" id="modelAuto"> <span>gidra-code-auto <em>для кода</em></span></label>
+          <div class="label-row">
+            <span class="label">Модели</span>
+            <button type="button" id="modelRefresh" class="mini-button" title="Запросить полный список у HydraAI по ключу">⟳ Обновить список</button>
           </div>
-          <span class="hint">Выбери одну или обе.</span>
+          <div id="modelList" class="checks models"></div>
+          <div class="model-add">
+            <input id="modelCustom" type="text" placeholder="Имя модели, если её нет в списке">
+            <button type="button" id="modelAdd" class="mini-button">+ Добавить вручную</button>
+          </div>
+          <span class="hint" id="modelHint">Список подтянется по ключу. Отметь одну или несколько моделей — каждая удваивает время прогона.</span>
         </div>
 
         <div class="field">
@@ -125,6 +129,7 @@
     </section>
   </main>
 
+  <script src="/models.js"></script>
   <script src="/exp.js"></script>
 </body>
 </html>

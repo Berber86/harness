@@ -6,10 +6,8 @@
  * person needs: progress, pass/fail, turns, context per call, tokens and (when
  * prices are set) cost.
  */
-import { execFile } from 'node:child_process';
-import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import type { AgentMode, PricePerMillion, TurnSample } from '../index.js';
 import {
   Agent,
@@ -22,7 +20,7 @@ import {
 import { GUIDED_SYSTEM_PROMPT } from '../agent/guided-prompt.js';
 import type { ModelProvider } from '../index.js';
 
-const execFileAsync = promisify(execFile);
+import { modelPlatformNote, prepareTaskDir, verifyTask } from '../runtime.js';
 
 /** Prices per 1M tokens. Defaults are deliberately low guesses, never used silently. */
 export const AB_PRICES: Record<string, PricePerMillion> = {
@@ -124,43 +122,11 @@ async function pathExists(target: string): Promise<boolean> {
 }
 
 async function prepareTask(abDir: string, task: string, root: string): Promise<string> {
-  const source = path.join(abDir, 'tasks', task);
-  const dest = path.join(root, task);
-  await mkdir(dest, { recursive: true });
-  for (const name of ['task.md', 'verify.sh']) {
-    try {
-      await cp(path.join(source, name), path.join(dest, name));
-    } catch {
-      // no verifier shipped: the run is recorded but cannot pass
-    }
-  }
-  try {
-    await cp(path.join(source, 'setup.py'), path.join(dest, 'setup.py'));
-  } catch {
-    // nothing to set up
-  }
-  if (await pathExists(path.join(dest, 'setup.py'))) {
-    await execFileAsync('python3', ['setup.py', dest], { cwd: dest, timeout: 60_000 });
-    await rm(path.join(dest, 'setup.py'), { force: true });
-  }
-  return dest;
+  return prepareTaskDir(path.join(abDir, 'tasks', task), path.join(root, task));
 }
 
 async function verify(taskDir: string): Promise<{ passed: boolean; output: string }> {
-  if (!(await pathExists(path.join(taskDir, 'verify.sh')))) {
-    return { passed: false, output: 'у задачи нет проверки' };
-  }
-  try {
-    const { stdout, stderr } = await execFileAsync('sh', ['verify.sh'], {
-      cwd: taskDir,
-      timeout: 120_000,
-      maxBuffer: 2 * 1024 * 1024,
-    });
-    return { passed: true, output: (stdout + stderr).trim().slice(-2000) };
-  } catch (error) {
-    const e = error as { stdout?: string; stderr?: string; message?: string };
-    return { passed: false, output: `${e.stdout ?? ''}${e.stderr ?? ''}${e.message ?? ''}`.trim().slice(-2000) };
-  }
+  return verifyTask(taskDir);
 }
 
 function samplingProvider(
@@ -203,7 +169,10 @@ async function runOne(
   signal: AbortSignal,
 ): Promise<AbResult> {
   const taskDir = await prepareTask(abDir, task, root);
-  const sessionDir = path.join(root, '.sessions', `${task}-${mode}-${model}`);
+  // Имя модели может прийти руками (например, `org/model`) — в имени папки
+  // такое имя недопустимо.
+  const safeModel = model.replace(/[^\w.-]+/g, '_');
+  const sessionDir = path.join(root, '.sessions', `${task}-${mode}-${safeModel}`);
   const session = await Session.create({ store: new FileSessionStore(sessionDir) });
   const price = AB_PRICES[model];
   const profile = createModeProfile({
@@ -234,7 +203,7 @@ async function runOne(
       session,
       cwd: taskDir,
       sessionDir,
-      systemPrompt: mode === 'guided' ? GUIDED_SYSTEM_PROMPT : profile.systemPrompt,
+      systemPrompt: `${mode === 'guided' ? GUIDED_SYSTEM_PROMPT : profile.systemPrompt}\n\n${modelPlatformNote()}`,
       tools: profile.tools,
       ...(profile.context ? { context: profile.context } : {}),
       maxTurns: profile.maxTurns,
@@ -305,15 +274,35 @@ export async function runAbMatrix(options: {
           index += 1;
           if (signal.aborted) throw new Error('Эксперимент остановлен.');
           progress.runStart({ index, total, task, mode, model });
-          const result = await runOne(
-            settings,
-            abDir,
-            model,
-            mode,
-            task,
-            path.join(workRoot, runId, String(repeat)),
-            asSignal(signal),
-          );
+          let result: AbResult;
+          try {
+            result = await runOne(
+              settings,
+              abDir,
+              model,
+              mode,
+              task,
+              path.join(workRoot, runId, String(repeat)),
+              asSignal(signal),
+            );
+          } catch (error) {
+            // setup.py упал или задачи нет: записываем строку и идём дальше,
+            // иначе одна сломанная задача уносит весь эксперимент.
+            result = {
+              task,
+              mode,
+              model,
+              passed: false,
+              turns: 0,
+              inputTokens: 0,
+              outputTokens: 0,
+              elapsedMs: 0,
+              stopReason: 'error',
+              error: error instanceof Error ? error.message : String(error),
+              verifyOutput: 'задача не подготовилась',
+              samples: [],
+            };
+          }
           results.push(result);
           progress.runEnd(result);
         }

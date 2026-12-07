@@ -3,12 +3,24 @@
 
 const $ = (id) => document.getElementById(id);
 
+/** Прокрутить к элементу, если браузер это умеет (иначе просто ничего). */
+function scrollToEl(el) {
+  if (!el || typeof el.scrollIntoView !== 'function') return;
+  try {
+    el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } catch {
+    /* старые браузеры: без плавной прокрутки */
+  }
+}
+
 const state = {
   running: false,
   sessionId: null,
   controller: null,
   tasks: [],
   result: null,
+  models: [],
+  lastVerdict: '',
 };
 
 const MODE_LABELS = {
@@ -25,15 +37,21 @@ function esc(value) {
 const saved = {
   key: localStorage.getItem('harness.apiKey') || '',
   runs: Number(localStorage.getItem('harness.exp.runs') || 1),
-  mini: localStorage.getItem('harness.exp.mini') !== '0',
-  auto: localStorage.getItem('harness.exp.auto') === '1',
+  // Раньше здесь были только два флажка (mini/auto); старый выбор уважаем.
+  models: JSON.parse(
+    localStorage.getItem('harness.exp.models') ||
+      JSON.stringify(
+        localStorage.getItem('harness.exp.auto') === '1'
+          ? ['hydra-gpt-mini', 'gidra-code-auto']
+          : ['hydra-gpt-mini'],
+      ),
+  ),
   tasks: JSON.parse(localStorage.getItem('harness.exp.tasks') || 'null'),
 };
 
 function savePrefs() {
   localStorage.setItem('harness.exp.runs', String(state.runs));
-  localStorage.setItem('harness.exp.mini', $('modelMini').checked ? '1' : '0');
-  localStorage.setItem('harness.exp.auto', $('modelAuto').checked ? '1' : '0');
+  localStorage.setItem('harness.exp.models', JSON.stringify(state.models));
   const picked = state.tasks.filter((t) => $('task-' + t.id).checked).map((t) => t.id);
   localStorage.setItem('harness.exp.tasks', JSON.stringify(picked));
 }
@@ -84,10 +102,69 @@ function localizeTaskHints() {
 }
 
 function selectedModels() {
-  const models = [];
-  if ($('modelMini').checked) models.push('hydra-gpt-mini');
-  if ($('modelAuto').checked) models.push('gidra-code-auto');
-  return models;
+  return state.models;
+}
+
+/* Список моделей: живой (/api/models по ключу), плюс всё, что вписали руками. */
+function renderModels(preserve) {
+  const list = $('modelList');
+  const checked = new Set(preserve ?? state.models);
+  // Отмеченное, но отсутствующее в живом списке — всё равно показываем строкой.
+  for (const id of checked) {
+    if (id && !modelList.includes(id)) modelList = [...modelList, id];
+  }
+  list.innerHTML = '';
+  for (const id of modelList) {
+    const label = document.createElement('label');
+    label.className = 'check';
+    const hint = HarnessModels.hintFor(id);
+    label.innerHTML = `<input type="checkbox" data-model="${esc(id)}"> <span>${esc(id)}${hint ? ` <em>${esc(hint)}</em>` : ''}</span>`;
+    const input = label.querySelector('input');
+    input.checked = checked.has(id);
+    input.addEventListener('change', () => {
+      state.models = [...list.querySelectorAll('input:checked')].map((el) => el.dataset.model);
+      savePrefs();
+    });
+    list.appendChild(label);
+  }
+  // Отмеченными остаются то, что сохранено; пропавшие из списка модели
+  // намеренно сохраняем (модель могли убрать из HydrAI — прогон покажет ошибку,
+  // а не молча подменит её другой).
+  state.models = [...checked].filter((id) => id && id.length > 0);
+  if (!state.models.length && modelList.length) {
+    // Ничего не отмечено — оставляем дешёвую модель, чтобы кнопка «Запустить» работала.
+    const fallback = modelList.includes('hydra-gpt-mini') ? 'hydra-gpt-mini' : modelList[0];
+    state.models = [fallback];
+    const input = list.querySelector(`input[data-model="${CSS.escape(fallback)}"]`);
+    if (input) input.checked = true;
+  }
+}
+
+async function refreshModels() {
+  const button = $('modelRefresh');
+  button.disabled = true;
+  const previous = [...state.models];
+  $('modelHint').textContent = 'Запрашиваю список моделей у HydraAI…';
+  const result = await HarnessModels.refresh($('apiKey').value.trim());
+  modelList = result.models;
+  renderModels(previous.length ? previous : saved.models);
+  button.disabled = false;
+  $('modelHint').textContent = result.live
+    ? `Список настоящий: ${modelList.length} моделей. Нет нужной — добавь вручную.`
+    : `Список не обновился${result.error ? ` (${result.error})` : ''}: показываю известные имена, можно вписать любое.`;
+}
+
+function addModelManually() {
+  const id = $('modelCustom').value.trim();
+  if (!id) {
+    $('modelCustom').focus();
+    return;
+  }
+  HarnessModels.rememberCustom(id);
+  modelList = HarnessModels.known();
+  renderModels([...state.models, id]);
+  $('modelCustom').value = '';
+  savePrefs();
 }
 
 function selectedTasks() {
@@ -175,7 +252,7 @@ async function start() {
         case 'error':
           throw new Error(event.message);
       }
-    });
+    }, state.controller.signal);
 
     if (!state.result) throw new Error('Эксперимент закончился без результата.');
     renderResult(state.result);
@@ -199,19 +276,22 @@ async function start() {
 
 async function stop() {
   if (!state.controller) return;
+  // Сначала статус, потом abort: обработчик отмены асинхронный и успел бы
+  // поставить «Остановлено», а мы бы его перезаписали на «Останавливаю…».
+  setStatus('stop', 'Останавливаю…');
+  const runId = state.sessionId;
   state.controller.abort();
-  if (state.sessionId) {
+  if (runId) {
     try {
       await fetch('/api/ab/cancel', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ runId: state.sessionId }),
+        body: JSON.stringify({ runId }),
       });
     } catch {
       // вкладка закрывается вместе с запросом — это нормально
     }
   }
-  setStatus('stop', 'Останавливаю…');
 }
 
 function showError(message) {
@@ -324,10 +404,10 @@ function buildVerdict(groups) {
 
     const passText =
       f.passed === g.passed
-        ? `обе упряжки решили одинаково (${f.passed} из ${f.runs})`
+        ? `оба режима решили одинаково: ${f.passed} из ${f.runs}`
         : f.passed > g.passed
-          ? `«как в статье» решила больше: ${f.passed} против ${g.passed} из ${g.runs}`
-          : `«со всеми подсказками» решила больше: ${g.passed} против ${f.passed} из ${f.runs}`;
+          ? `«как в статье» решил больше: ${f.passed} против ${g.passed} из ${g.runs}`
+          : `«со всеми подсказками» решил больше: ${g.passed} против ${f.passed} из ${f.runs}`;
 
     const turnsText =
       f.turns === g.turns
@@ -381,10 +461,19 @@ function copyForChat() {
 
 /* ---------- чтение потока событий ---------- */
 
-async function readSse(response, onEvent) {
+async function readSse(response, onEvent, signal) {
   // Ошибки обработчика (например, сервер прислал `error`) обязаны долететь
   // до внешнего try/catch, поэтому ловим только JSON.parse.
   const reader = response.body.getReader();
+  // AbortController обрывает fetch, но уже полученный поток продолжает ждать
+  // данных вечно: без явной отмены читателя кнопка «Стоп» оставила бы
+  // страницу в состоянии «Останавливаю…» навсегда.
+  if (signal) {
+    signal.addEventListener('abort', () => {
+      reader.cancel().catch(() => undefined);
+    }, { once: true });
+    if (signal.aborted) reader.cancel().catch(() => undefined);
+  }
   const decoder = new TextDecoder();
   let buffer = '';
   while (true) {
@@ -412,8 +501,13 @@ async function readSse(response, onEvent) {
 /* ---------- старт ---------- */
 
 $('apiKey').value = saved.key;
-$('modelMini').checked = saved.mini;
-$('modelAuto').checked = saved.auto;
+
+// Порядок важен: сначала задачи и сохранённый выбор моделей, только потом
+// сетевой запрос списка — иначе savePrefs() затрёт выбранное пустым состоянием.
+let modelList = HarnessModels.known();
+state.models = Array.isArray(saved.models) ? saved.models : [];
+state.runs = saved.runs;
+renderModels(state.models);
 
 for (const button of document.querySelectorAll('#runsPicker .seg')) {
   if (Number(button.dataset.runs) === saved.runs) {
@@ -427,11 +521,21 @@ for (const button of document.querySelectorAll('#runsPicker .seg')) {
     savePrefs();
   });
 }
-state.runs = saved.runs;
 
 $('startBtn').addEventListener('click', start);
 $('stopBtn').addEventListener('click', stop);
 $('copyBtn').addEventListener('click', copyForChat);
-for (const id of ['modelMini', 'modelAuto']) $(id).addEventListener('change', savePrefs);
+$('modelRefresh').addEventListener('click', refreshModels);
+$('modelAdd').addEventListener('click', addModelManually);
+$('modelCustom').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') addModelManually();
+});
+$('apiKey').addEventListener('change', () => {
+  if ($('apiKey').value.trim()) refreshModels();
+});
 
-loadTasks();
+loadTasks().then(() => {
+  savePrefs();
+  // Ключ уже есть — подтягиваем настоящий список моделей, не сбрасывая выбор.
+  if (saved.key) refreshModels();
+});

@@ -10,11 +10,10 @@
  * Output: one row per mode x model in the terminal, raw runs in ab/results/,
  * and a shareable ab/results/report-<stamp>.html.
  */
-import { execFile, spawn } from 'node:child_process';
-import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import {
   Agent,
@@ -26,8 +25,8 @@ import {
 import { GUIDED_SYSTEM_PROMPT } from '../src/agent/guided-prompt.js';
 import type { AgentMode, ModelProvider, PricePerMillion, ProviderStreamEvent } from '../src/index.js';
 import { FileSessionStore } from '../src/session/store.js';
+import { modelPlatformNote, prepareTaskDir, verifyTask } from '../src/runtime.js';
 
-const execFileAsync = promisify(execFile);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
 
@@ -165,57 +164,13 @@ async function listTasks(config: RunConfig): Promise<string[]> {
 }
 
 async function prepareTask(task: string, root: string): Promise<string> {
-  const src = path.join(HERE, 'tasks', task);
-  const dest = path.join(root, task);
-  await mkdir(dest, { recursive: true });
-  for (const name of ['task.md', 'verify.sh']) {
-    try {
-      await cp(path.join(src, name), path.join(dest, name));
-    } catch {
-      // No verifier shipped: the run is recorded but can never pass.
-    }
-  }
-  try {
-    await cp(path.join(src, 'setup.py'), path.join(dest, 'setup.py'));
-  } catch {
-    // No setup needed: the task starts from an empty workspace.
-  }
-  if (await exists(path.join(dest, 'setup.py'))) {
-    await execFileAsync('python3', ['setup.py', dest], { cwd: dest });
-    await rm(path.join(dest, 'setup.py'));
-  }
-  return dest;
-}
-
-async function exists(p: string): Promise<boolean> {
-  try {
-    await readFile(p);
-    return true;
-  } catch {
-    try {
-      await readdir(p);
-      return true;
-    } catch {
-      return false;
-    }
-  }
+  return prepareTaskDir(path.join(HERE, 'tasks', task), path.join(root, task));
 }
 
 async function verify(taskDir: string): Promise<{ passed: boolean; output: string }> {
-  try {
-    await readFile(path.join(taskDir, 'verify.sh'));
-    const { stdout, stderr } = await execFileAsync('sh', ['verify.sh'], {
-      cwd: taskDir,
-      timeout: 120_000,
-      maxBuffer: 2 * 1024 * 1024,
-    });
-    return { passed: true, output: (stdout + stderr).trim().slice(-2000) };
-  } catch (error) {
-    const e = error as { stdout?: string; stderr?: string; message?: string };
-    const output = `${e.stdout ?? ''}${e.stderr ?? ''}${e.message ?? ''}`.trim().slice(-2000);
-    // In a dry run the verifier is expected to fail (nothing was written); the run itself is what is tested.
-    return { passed: false, output };
-  }
+  const checked = await verifyTask(taskDir);
+  // In a dry run the verifier is expected to fail (nothing was written); the run itself is what is tested.
+  return checked;
 }
 
 function providerFor(spec: ModelSpec, dryEndpoint: string | undefined): ModelProvider {
@@ -246,7 +201,8 @@ async function runOne(
   root: string,
 ): Promise<RunResult> {
   const taskDir = await prepareTask(task, root);
-  const sessionDir = path.join(root, '.sessions', `${task}-${mode}-${spec.id}`);
+  const safeModel = spec.id.replace(/[^\w.-]+/g, '_');
+  const sessionDir = path.join(root, '.sessions', `${task}-${mode}-${safeModel}`);
   const session = await Session.create({ store: new FileSessionStore(sessionDir) });
   const profile = createModeProfile({
     mode,
@@ -276,7 +232,7 @@ async function runOne(
       session,
       cwd: taskDir,
       sessionDir,
-      systemPrompt: mode === 'guided' ? GUIDED_SYSTEM_PROMPT : profile.systemPrompt,
+      systemPrompt: `${mode === 'guided' ? GUIDED_SYSTEM_PROMPT : profile.systemPrompt}\n\n${modelPlatformNote()}`,
       tools: profile.tools,
       ...(profile.context ? { context: profile.context } : {}),
       maxTurns: config.maxTurns ?? profile.maxTurns,

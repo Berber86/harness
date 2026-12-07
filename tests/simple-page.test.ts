@@ -10,6 +10,8 @@ import { readFile } from 'node:fs/promises';
 const pages = [
   { html: 'web/simple.html', script: 'web/simple.js' },
   { html: 'web/exp.html', script: 'web/exp.js' },
+  { html: 'web/simple.html', script: 'web/models.js' },
+  { html: 'web/exp.html', script: 'web/models.js' },
 ];
 
 for (const page of pages) {
@@ -18,7 +20,7 @@ for (const page of pages) {
     const script = await readFile(page.script, 'utf8');
 
     const scriptName = page.script.replace(/^web\//, '');
-    assert.match(html, new RegExp(`<script src="/${scriptName}"></script>`));
+    assert.ok(html.includes(`<script src="/${scriptName}"></script>`));
 
     const ids = [...script.matchAll(/\$\('([^']+)'\)/g)].map((m) => m[1]);
     const missing = [...new Set(ids)].filter((id) => !html.includes(`id="${id}"`));

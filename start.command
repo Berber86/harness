@@ -14,8 +14,9 @@ if [ ! -d node_modules ]; then
   npm install --no-audit --no-fund || exit 1
 fi
 
-if [ ! -d lab/tasks ] && [ -d ab/tasks ]; then
-  echo "Копирую задачи эксперимента в папку lab…"
+# Задачи обновляем, если их нет или они старого образца (verify.sh без verify.py).
+if [ -d ab/tasks ] && [ ! -f lab/tasks/median/verify.py ]; then
+  echo "Готовлю задачи эксперимента (папка lab)…"
   mkdir -p lab && cp -R ab/tasks lab/
 fi
 

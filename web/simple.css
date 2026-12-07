@@ -51,7 +51,7 @@ main { max-width: 760px; margin: 0 auto; padding: 28px 16px 40px; }
 .field.inline span { color: inherit; font-size: 13.5px; }
 .mini-link { font-size: 12px; }
 
-input[type="password"], textarea, select {
+input[type="text"], input[type="password"], textarea, select {
   width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
   background: #fbfbfd; font-size: 15px;
 }
@@ -116,3 +116,14 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent-soft
 .fineprint summary { cursor: pointer; }
 .meta { margin-top: 8px; line-height: 1.6; }
 .meta code { background: #f1f2f7; padding: 1px 5px; border-radius: 6px; }
+
+/* Модель: выпадающий список + кнопка «обновить» + ручной ввод. */
+.model-row { display: flex; gap: 8px; }
+.model-row select { flex: 1; }
+.mini-button {
+  border: 1px solid var(--border); background: var(--surface); border-radius: 10px;
+  padding: 0 12px; cursor: pointer; color: var(--muted); font-size: 16px;
+}
+.mini-button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.mini-button:disabled { opacity: 0.5; cursor: default; }
+#modelCustom { margin-top: 8px; }

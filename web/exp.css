@@ -108,3 +108,18 @@ input[type="password"]:focus { outline: 2px solid var(--accent-soft); border-col
   .grid, .tasks { grid-template-columns: 1fr; }
   .top h1 { font-size: 14px; }
 }
+
+/* Список моделей: все имена из HydraAI + ручное добавление. */
+.label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.models { max-height: 168px; overflow-y: auto; padding-right: 4px; }
+.model-add { display: flex; gap: 8px; margin-top: 8px; }
+.model-add input {
+  flex: 1; padding: 8px 10px; border: 1px solid var(--border); border-radius: 9px;
+  background: #fbfbfd; font-size: 13.5px;
+}
+.mini-button {
+  border: 1px solid var(--border); background: var(--surface); border-radius: 9px;
+  padding: 6px 10px; cursor: pointer; font-size: 12.5px; color: var(--muted); white-space: nowrap;
+}
+.mini-button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.mini-button:disabled { opacity: 0.5; cursor: default; }

@@ -51,11 +51,15 @@
         <li class="step" id="step3">
           <div class="step-head"><span class="num">3</span> Модель</div>
           <div class="step-body">
-            <select id="model">
-              <option value="hydra-gpt-mini">Hydra GPT Mini — дешевле (по умолчанию)</option>
-              <option value="gidra-code-auto">Gidra Code Auto — надёжнее для кода</option>
-            </select>
-            <p class="hint">Если не знаешь, что выбрать — оставь как есть.</p>
+            <div class="model-row">
+              <select id="model">
+                <option value="hydra-gpt-mini">Hydra GPT Mini — дешевле (по умолчанию)</option>
+                <option value="gidra-code-auto">Gidra Code Auto — надёжнее для кода</option>
+              </select>
+              <button type="button" id="modelRefresh" class="mini-button" title="Запросить список у HydraAI по ключу">⟳</button>
+            </div>
+            <input id="modelCustom" type="text" placeholder="…или впиши имя модели руками" hidden>
+            <p class="hint" id="modelHint">Если не знаешь, что выбрать — оставь как есть. Список можно обновить кнопкой ⟳.</p>
           </div>
         </li>
       </ol>
@@ -92,6 +96,7 @@
     Закрыть окно чёрного терминала = выключить помощника.
   </footer>
 
+  <script src="/models.js"></script>
   <script src="/simple.js"></script>
 </body>
 </html>

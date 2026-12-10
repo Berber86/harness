@@ -60,16 +60,31 @@ Your editable context is stored in ${transcriptPath}. The framework writes it af
 After each turn the framework appends one line with the turn number, the current context size, tokens and cost so far, and elapsed time. When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.`;
 }
 
-export const FREEHAND_BASH_DESCRIPTION =
-  'Run a bash command (bash -lc) in the workspace. Returns combined stdout+stderr and the exit code; ' +
-  'the process group is killed after timeout_s seconds. For a job that should keep running, start it ' +
-  'detached and log to a file: nohup CMD > LOG 2>&1 &  then read LOG later.';
+/**
+ * The freehand tool keeps the article's single-tool shape, but says which shell
+ * it actually drives: on Windows without Git Bash that is cmd.exe, and a model
+ * that keeps writing bash into it fails every turn (this is what produced
+ * 100 turns / 0.5% success in a real run on Windows).
+ */
+export function freehandBashDescription(shellNote: string): string {
+  return (
+    'Run a shell command in the workspace. Returns combined stdout+stderr and the exit code; ' +
+    'the process tree is killed after timeout_s seconds. For a job that should keep running, start it ' +
+    'detached and log to a file, then read the log later. ' +
+    shellNote
+  );
+}
 
-export function createFreehandBashTool(): Tool<{ command: string; timeout_s?: number }> {
+/** Kept for callers that do not have the shell note yet (macOS/Linux wording). */
+export const FREEHAND_BASH_DESCRIPTION = freehandBashDescription(
+  'Shell: bash -lc; Python is `python3`.',
+);
+
+export function createFreehandBashTool(shellNote?: string): Tool<{ command: string; timeout_s?: number }> {
   const bash = createBashTool({ allowUnsafe: true });
   return {
     name: 'bash',
-    description: FREEHAND_BASH_DESCRIPTION,
+    description: shellNote ? freehandBashDescription(shellNote) : FREEHAND_BASH_DESCRIPTION,
     parameters: {
       type: 'object',
       properties: {
@@ -116,6 +131,8 @@ export function formatMeter(turn: number, messagesChars: number, usage: Usage, e
 }
 
 export interface ModeProfileOptions {
+  /** Shell note shown to the model (see `src/shell.ts`). */
+  shellNote?: string;
   mode: AgentMode;
   /** Absolute path the prompt names as the editable transcript. */
   transcriptPath: string;
@@ -128,7 +145,7 @@ export function createModeProfile(options: ModeProfileOptions): ModeProfile {
   if (mode === 'freehand') {
     return {
       systemPrompt: freehandPrompt(transcriptPath),
-      tools: [createFreehandBashTool()],
+      tools: [createFreehandBashTool(options.shellNote)],
       // No threshold compaction: the prompt says the model manages its own context.
       maxTurns: 100,
       meter: ({ turn, messagesChars, usage, elapsedMs }) =>

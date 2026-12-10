@@ -26,6 +26,7 @@ import { GUIDED_SYSTEM_PROMPT } from '../src/agent/guided-prompt.js';
 import type { AgentMode, ModelProvider, PricePerMillion, ProviderStreamEvent } from '../src/index.js';
 import { FileSessionStore } from '../src/session/store.js';
 import { modelPlatformNote, prepareTaskDir, verifyTask } from '../src/runtime.js';
+import { shellInfo } from '../src/shell.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
@@ -99,6 +100,8 @@ interface RunResult {
   error?: string;
   verifyOutput: string;
   contextEdits: number;
+  /** Which shell the bash tool actually used (`cmd.exe` on Windows without Git Bash). */
+  shell?: string;
   samples: TurnSample[];
 }
 
@@ -204,9 +207,11 @@ async function runOne(
   const safeModel = spec.id.replace(/[^\w.-]+/g, '_');
   const sessionDir = path.join(root, '.sessions', `${task}-${mode}-${safeModel}`);
   const session = await Session.create({ store: new FileSessionStore(sessionDir) });
+  const shell = await shellInfo();
   const profile = createModeProfile({
     mode,
     transcriptPath: path.join(taskDir, 'transcript.json'),
+    shellNote: shell.modelNote,
     ...(spec.price ? { price: spec.price } : {}),
   });
   const base = {
@@ -264,6 +269,7 @@ async function runOne(
       elapsedMs: Date.now() - started,
       stopReason: result.stopReason,
       verifyOutput: checked.output,
+      shell: shell.label,
       contextEdits: result.messages.filter(
         (m) => m.meta?.kind === 'status_line' && String(m.content).includes('self-edit adopted'),
       ).length,
@@ -429,6 +435,14 @@ async function main(): Promise<void> {
   console.log(`  models: ${config.models.map((m) => m.id).join(', ')}`);
   console.log(`  modes:  ${config.modes.join(', ')}`);
   console.log(`  tasks:  ${tasks.join(', ')} (${config.runs} run(s) each)`);
+  // Шелл важен: на Windows без Git Bash команды идут в cmd.exe, и freehand
+  // проигрывает не «по уму», а по несовместимости синтаксиса.
+  const shell = await shellInfo();
+  console.log(`  shell:  ${shell.label}`);
+  if (shell.kind === 'cmd') {
+    console.log('  ВНИМАНИЕ: bash не найден, команды идут в cmd.exe. Поставь Git for Windows,');
+    console.log('  чтобы сравнение с paper-профилем было честным.');
+  }
   console.log(`  out:    ${config.outDir}\n`);
 
   const results: RunResult[] = [];

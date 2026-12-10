@@ -42,6 +42,7 @@ import type {
 } from '../index.js';
 import { buildZip } from './zip.js';
 import { listAbTasks, runAbMatrix, saveAbRun } from './ab.js';
+import { shellInfo } from '../shell.js';
 import type { AbResult } from './ab.js';
 import { createLongTimeoutFetch, formatNetworkError } from '../providers/fetch-retry.js';
 import {
@@ -1019,9 +1020,16 @@ export function createAppServer(options: AppServerOptions = {}): http.Server {
             case '/api/models':
               await handleModels(req, res);
               return;
-            case '/api/ab/tasks':
-              sendJson(res, 200, { tasks: await listAbTasks(abDir) });
+            case '/api/ab/tasks': {
+              const shell = await shellInfo();
+              sendJson(res, 200, {
+                tasks: await listAbTasks(abDir),
+                // Страница предупреждает до запуска: без bash freehand упирается
+                // в cmd.exe и проигрывает не «по уму», а по синтаксису.
+                shell: { kind: shell.kind, label: shell.label },
+              });
               return;
+            }
             case '/api/roles':
               sendJson(res, 200, { roles: DEFAULT_ROLE_PRESETS });
               return;

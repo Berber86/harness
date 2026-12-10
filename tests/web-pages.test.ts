@@ -63,3 +63,27 @@ test('experiment status is set before aborting, not after', async () => {
   const abortAt = stop.indexOf('state.controller.abort()');
   assert.ok(statusAt > 0 && abortAt > statusAt, 'abort должен идти после статуса');
 });
+
+test('experiment explains a run that never called a tool, instead of blaming the mode', async () => {
+  const script = await read('web/exp.js');
+  // Ноль вызовов инструментов = модель не умеет tool calling через этот API.
+  assert.match(script, /не умеет вызывать инструменты/);
+  assert.match(script, /toolCalls === 0/);
+});
+
+test('experiment shows why a run ended and how many tools it called', async () => {
+  const html = await read('web/exp.html');
+  const script = await read('web/exp.js');
+  assert.match(html, /Почему закончил/);
+  assert.match(html, /Вызовов/);
+  assert.match(script, /max_turns/);
+  assert.match(script, /упёрлась в лимит/);
+});
+
+test('experiment warns before the run when the shell is cmd.exe', async () => {
+  const html = await read('web/exp.html');
+  const script = await read('web/exp.js');
+  assert.match(html, /id="shellNote"/);
+  assert.match(script, /kind === 'cmd'/);
+  assert.match(script, /Git for Windows/);
+});

@@ -21,6 +21,7 @@ import { GUIDED_SYSTEM_PROMPT } from '../agent/guided-prompt.js';
 import type { ModelProvider } from '../index.js';
 
 import { modelPlatformNote, prepareTaskDir, verifyTask } from '../runtime.js';
+import { shellInfo } from '../shell.js';
 
 /** Prices per 1M tokens. Defaults are deliberately low guesses, never used silently. */
 export const AB_PRICES: Record<string, PricePerMillion> = {
@@ -64,6 +65,14 @@ export interface AbResult {
   error?: string;
   verifyOutput: string;
   samples: TurnSample[];
+  /** Первые ошибки инструментов: по ним видно, билась ли модель о стену. */
+  toolErrors?: string[];
+  /** Сколько ходов израсходовано из лимита — понятно, упёрлась ли модель в потолок. */
+  maxTurns?: number;
+  /** Каким шеллом реально работала команда: `cmd.exe` на Windows без Git Bash. */
+  shell?: string;
+  /** Сколько инструментов модель вызвала за прогон: 0 значит «не умеет tool calling». */
+  toolCalls?: number;
 }
 
 export interface AbProgress {
@@ -175,9 +184,11 @@ async function runOne(
   const sessionDir = path.join(root, '.sessions', `${task}-${mode}-${safeModel}`);
   const session = await Session.create({ store: new FileSessionStore(sessionDir) });
   const price = AB_PRICES[model];
+  const shell = await shellInfo();
   const profile = createModeProfile({
     mode,
     transcriptPath: path.join(taskDir, 'transcript.json'),
+    shellNote: shell.modelNote,
     ...(price ? { price } : {}),
   });
   const samples: TurnSample[] = [];
@@ -217,7 +228,30 @@ async function runOne(
         }),
       ...(mode === 'freehand' ? { transcriptFile: path.join(taskDir, 'transcript.json') } : {}),
     });
-    const result = await agent.run('Do the task in task.md. Reply without a tool call when you are done.', { signal });
+    // agent.run() скрывает подробности; чтобы показать причину, слушаем поток сами.
+    const toolErrors: string[] = [];
+    let lastStopReason: string | undefined;
+    let lastTurns = 0;
+    let lastText = '';
+    for await (const event of agent.stream('Do the task in task.md. Reply without a tool call when you are done.', { signal })) {
+      if (event.type === 'tool_end' && event.result.isError && toolErrors.length < 3) {
+        toolErrors.push(String(event.result.content).replace(/\s+/g, ' ').slice(0, 300));
+      }
+      if (event.type === 'done') {
+        lastStopReason = event.result.stopReason;
+        lastTurns = event.result.turns;
+        lastText = event.result.text;
+      }
+    }
+    const result = {
+      turns: lastTurns,
+      stopReason: lastStopReason ?? 'end_turn',
+      text: lastText,
+      usage: {
+        inputTokens: cumulative.inputTokens,
+        outputTokens: cumulative.outputTokens,
+      },
+    };
     const checked = await verify(taskDir);
     const usage = {
       inputTokens: cumulative.inputTokens || result.usage.inputTokens || 0,
@@ -234,6 +268,10 @@ async function runOne(
       elapsedMs: Date.now() - started,
       stopReason: result.stopReason,
       verifyOutput: checked.output,
+      ...(toolErrors.length ? { toolErrors } : {}),
+      maxTurns: profile.maxTurns,
+      shell: shell.label,
+      toolCalls: samples.reduce((n, sample) => n + sample.toolCalls.length, 0),
     };
   } catch (error) {
     return {
@@ -301,6 +339,7 @@ export async function runAbMatrix(options: {
               error: error instanceof Error ? error.message : String(error),
               verifyOutput: 'задача не подготовилась',
               samples: [],
+              toolCalls: 0,
             };
           }
           results.push(result);

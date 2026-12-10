@@ -18,6 +18,7 @@ const state = {
   sessionId: null,
   controller: null,
   tasks: [],
+  shell: null,
   result: null,
   models: [],
   lastVerdict: '',
@@ -69,9 +70,12 @@ async function loadTasks() {
     const response = await fetch('/api/ab/tasks');
     const data = await response.json();
     state.tasks = data.tasks || [];
+    state.shell = data.shell || null;
   } catch {
     state.tasks = [];
+    state.shell = null;
   }
+  showShellWarning();
   const list = $('taskList');
   list.innerHTML = '';
   for (const task of state.tasks) {
@@ -83,6 +87,25 @@ async function loadTasks() {
     label.querySelector('input').checked = chosen;
   }
   localizeTaskHints();
+}
+
+/**
+ * Без bash freehand пишет bash-команды в cmd.exe и упирается в лимит шагов.
+ * Такое сравнение измеряет не «режим», а окружение — предупреждаем заранее.
+ */
+function showShellWarning() {
+  const box = $('shellNote');
+  if (!box) return;
+  if (state.shell && state.shell.kind === 'cmd') {
+    box.hidden = false;
+    box.innerHTML =
+      'На этом компьютере не найден bash: команды выполняются в <b>cmd.exe</b>. ' +
+      'Режим «как в статье» рассчитан на bash и будет тратить шаги на ошибки синтаксиса — ' +
+      'такое сравнение нечестное. Поставь <a href="https://git-scm.com/download/win" target="_blank" rel="noopener">Git for Windows</a> ' +
+      '(он приносит bash) и перезапусти помощника.';
+  } else {
+    box.hidden = true;
+  }
 }
 
 function localizeTaskHints() {
@@ -325,20 +348,50 @@ function groupResults(results) {
   );
 }
 
+/** Сколько прогонов в группе упёрлись в лимит шагов или автостоп. */
+function trafficJams(rows) {
+  // «Почему закончил» приходит только из нового сервера: старый раннер это поле
+  // не отдаёт, и без защиты вердикт падал бы на старых результатах.
+  if (!Array.isArray(rows)) return { maxTurns: 0, loops: 0, errors: 0, toolErrors: 0 };
+  return {
+    maxTurns: rows.filter((r) => r.stopReason === 'max_turns').length,
+    loops: rows.filter((r) => r.stopReason === 'loop_detected').length,
+    errors: rows.filter((r) => r.stopReason === 'error').length,
+    toolErrors: rows.filter((r) => (r.toolErrors || []).length).length,
+  };
+}
+
 function stats(group) {
-  const rows = group.rows;
+  const rows = Array.isArray(group?.rows) ? group.rows : [];
   const avg = (pick) => rows.reduce((sum, r) => sum + pick(r), 0) / rows.length;
   const costKnown = rows.every((r) => r.costUsd !== undefined) && rows.some((r) => (r.costUsd || 0) > 0);
   return {
     passed: rows.filter((r) => r.passed).length,
     runs: rows.length,
     turns: avg((r) => r.turns),
+    toolCalls: avg((r) => (typeof r.toolCalls === 'number' ? r.toolCalls : 0)),
     context: avg((r) => averageContext(r)),
     input: avg((r) => r.inputTokens),
     output: avg((r) => r.outputTokens),
     cost: rows.reduce((sum, r) => sum + (r.costUsd || 0), 0),
     costKnown,
   };
+}
+
+/** Почему прогон закончился — по-русски, чтобы 60 шагов не выглядели загадкой. */
+function stopReasonText(r) {
+  switch (r.stopReason) {
+    case 'end_turn':
+      return 'модель решила, что закончила';
+    case 'max_turns':
+      return `упёрлась в лимит ${r.maxTurns || ''} шагов`.replace(/\s+/g, ' ');
+    case 'loop_detected':
+      return 'аварийный автостоп: одно и то же действие повторялось';
+    case 'error':
+      return 'прогон упал с ошибкой';
+    default:
+      return r.stopReason || '';
+  }
 }
 
 function averageContext(run) {
@@ -376,10 +429,12 @@ function renderResult(result) {
         <td>${esc(r.model)}</td>
         <td>${r.passed ? '<span class="badge-ok">решено</span>' : '<span class="badge-bad">не решено</span>'}</td>
         <td>${r.turns}</td>
+        <td>${r.toolCalls === undefined ? '—' : r.toolCalls}</td>
         <td>${fmt(r.inputTokens)}</td>
         <td>${fmt(r.outputTokens)}</td>
         <td>${money(r.costUsd)}</td>
-        <td class="why">${esc((r.error || r.verifyOutput || '').slice(-300))}</td>
+        <td>${esc(stopReasonText(r))}</td>
+        <td class="why">${esc(r.error || (r.toolErrors && r.toolErrors[0]) || (r.verifyOutput || '')).slice(-300)}</td>
       </tr>`,
     )
     .join('');
@@ -421,10 +476,47 @@ function buildVerdict(groups) {
         ? `стоимость ${money(f.cost)} против ${money(g.cost)}`
         : '';
 
+    // Главная оговорка: если режим упирался в лимит шагов, «он сделал больше
+    // шагов» — это не старательность, а стена. Без этой строки результат читается
+    // ровно наоборот.
+    // f — это уже посчитанная статистика, а не группа: строки берём из `free`.
+    const jam = trafficJams(free.rows);
+    const jamNotes = [];
+    if (jam.maxTurns) jamNotes.push(`${jam.maxTurns} из ${f.runs} прогонов упёрлись в лимит шагов`);
+    if (jam.loops) jamNotes.push(`${jam.loops} остановлены автостопом`);
+    if (jam.errors) jamNotes.push(`${jam.errors} упали с ошибкой`);
+    if (jam.toolErrors) jamNotes.push(`в ${jam.toolErrors} были ошибки инструментов`);
+
+    // Ноль вызовов инструментов — не «модель подумала и сдалась», а «модель не умеет
+    // tool calling через этот API». Это перекрывает все остальные выводы.
+    if (g.toolCalls === 0 && f.toolCalls === 0) {
+      lines.push(
+        `Модель ${model}: ни один режим ни разу не вызвал инструмент. ` +
+          'Похоже, эта модель через этот API не умеет вызывать инструменты (или HydraAI их не передаёт). ' +
+          'Решать задачи она так не сможет — ни в каком режиме. Попробуй другую модель (например, gidra-code-auto).',
+      );
+      continue;
+    }
     lines.push(
       `Модель ${model}:\n` +
         `  • ${passText}\n` +
-        `  • ${turnsText}${ctxText ? ', ' + ctxText : ''}${costText ? '\n  • ' + costText : ''}`,
+        `  • ${turnsText}${ctxText ? ', ' + ctxText : ''}${costText ? '\n  • ' + costText : ''}` +
+        (jamNotes.length ? `\n  • «как в статье»: ${jamNotes.join(', ')}` : ''),
+    );
+  }
+  // Если почти все прогоны одного режима кончились не «модель решила, что закончила»,
+  // честнее сказать, что сравнение не состоялось, чем выводить «режим хуже».
+  const allGroups = groups;
+  const notFinished = allGroups.filter((g) => {
+    const jam = trafficJams(g.rows);
+    return jam.maxTurns + jam.loops + jam.errors > g.rows.length / 2;
+  });
+  if (notFinished.length) {
+    const names = [...new Set(notFinished.map((g) => MODE_LABELS[g.mode] || g.mode))].join(' и ');
+    lines.push(
+      `\nВнимание: режим «${names}» в большинстве прогонов не дошёл до конца сам. ` +
+        'Значит, сравнивать «кто умнее» по этим числам нельзя — сначала надо понять, ' +
+        'во что он упирался (смотри колонку «Почему закончил» и «Подробности»).',
     );
   }
   lines.push(

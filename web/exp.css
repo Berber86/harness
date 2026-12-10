@@ -123,3 +123,10 @@ input[type="password"]:focus { outline: 2px solid var(--accent-soft); border-col
 }
 .mini-button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
 .mini-button:disabled { opacity: 0.5; cursor: default; }
+
+/* Предупреждение до запуска: окружение делает сравнение нечестным. */
+.warning-box {
+  margin-top: 12px; padding: 12px 14px; border-radius: 10px; line-height: 1.5;
+  background: #fff4e5; color: #7a3e00; border: 1px solid #ffd9a8; font-size: 13.5px;
+}
+.warning-box a { color: #7a3e00; }

@@ -1,12 +1,10 @@
-import { exec } from 'node:child_process';
+import { runShellCommand } from '../shell.js';
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import type { Tool } from '../types.js';
 import { resolveWithin, truncate } from '../utils.js';
 import { checkBashCommandSafety } from './safety.js';
 
-const execAsync = promisify(exec);
 const MAX_OUTPUT = 12_000;
 /** Checkpoints store full file contents, so keep individual writes bounded. */
 const MAX_FILE_BYTES = 1_000_000;
@@ -349,20 +347,37 @@ export function createBashTool(options: BashToolOptions = {}): Tool<{
       }
       const cwd = args.cwd ? await resolveWithin(context.cwd, args.cwd) : await resolveWithin(context.cwd, '.');
       try {
-        const { stdout, stderr } = await execAsync(args.command, {
+        // Один и тот же шелл для чата и обеих веток эксперимента: на Windows это
+        // Git Bash, если он есть, иначе cmd.exe (см. src/shell.ts).
+        const run = await runShellCommand(args.command, {
           cwd,
-          timeout: args.timeout ?? options.timeout ?? 10_000,
-          maxBuffer: options.maxBuffer ?? 1024 * 1024,
-          signal: context.signal,
+          timeoutMs: args.timeout ?? options.timeout ?? 10_000,
+          maxOutputBytes: options.maxBuffer ?? 1024 * 1024,
+          ...(context.signal ? { signal: context.signal } : {}),
         });
-        return truncate(`stdout:\n${stdout}\nstderr:\n${stderr}`.trim(), MAX_OUTPUT);
+        const body = `stdout:\n${run.stdout}\nstderr:\n${run.stderr}`.trim();
+        if (run.timedOut) {
+          return {
+            content: truncate(`Command timed out after ${Math.round((args.timeout ?? options.timeout ?? 10_000) / 1000)}s (process tree killed)\n${body}`, MAX_OUTPUT),
+            isError: true,
+          };
+        }
+        if (run.aborted) {
+          return { content: 'Command aborted by the user', isError: true };
+        }
+        if (run.overflow) {
+          return {
+            content: truncate(`${body}\n(output cut: more than ${Math.round((options.maxBuffer ?? 1024 * 1024) / 1024)} KB)`, MAX_OUTPUT),
+            isError: true,
+          };
+        }
+        if (run.code !== 0) {
+          return { content: truncate(`Command failed (exit ${run.code ?? 'signal'})\n${body}`, MAX_OUTPUT), isError: true };
+        }
+        return truncate(body, MAX_OUTPUT);
       } catch (error) {
-        const failure = error as Error & { stdout?: string; stderr?: string; killed?: boolean };
         return {
-          content: truncate(
-            `Command failed: ${failure.message}\nstdout:\n${failure.stdout ?? ''}\nstderr:\n${failure.stderr ?? ''}`,
-            MAX_OUTPUT,
-          ),
+          content: truncate(`Command failed to start: ${(error as Error).message}`, MAX_OUTPUT),
           isError: true,
         };
       }

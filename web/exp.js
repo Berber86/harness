@@ -232,8 +232,11 @@ async function start() {
   setStatus('run', 'Идёт эксперимент');
 
   state.controller = new AbortController();
-  const totalRuns = models.length * state.runs * 2 * tasks.length;
+  // Плановое число прогонов приходит от сервера (`started.total`).
+  let totalRuns = models.length * state.runs * 2 * tasks.length;
   let finishedRuns = 0;
+  // Своя копия: если нажать «Стоп», показываем уже сделанное, а не пустоту.
+  const collected = [];
 
   try {
     const response = await fetch('/api/ab/run', {
@@ -251,6 +254,7 @@ async function start() {
       switch (event.type) {
         case 'started':
           state.sessionId = event.runId;
+          if (Number(event.total) > 0) totalRuns = Number(event.total);
           $('progressText').textContent = `Всего прогонов: ${event.total}. Идёт первый…`;
           break;
         case 'run_start':
@@ -259,6 +263,7 @@ async function start() {
           break;
         case 'run_end': {
           finishedRuns += 1;
+          collected.push(event.result);
           const percent = Math.round((finishedRuns / totalRuns) * 100);
           $('barFill').style.width = percent + '%';
           const row = document.createElement('div');
@@ -284,7 +289,19 @@ async function start() {
   } catch (error) {
     if (state.controller.signal.aborted) {
       setStatus('stop', 'Остановлено');
-      $('progressText').textContent = 'Ты остановил эксперимент. Уже сделанные прогоны не сохранены.';
+      if (collected.length) {
+        // Частичный итог: прогоны сохранены на диске, и по ним видно, кто вёл.
+        state.result = {
+          results: collected,
+          costKnown: collected.some((r) => r.costUsd !== undefined),
+          partial: true,
+        };
+        $('progressText').textContent =
+          `Ты остановил эксперимент. Ниже — ${collected.length} из ${totalRuns} прогонов, которые успели пройти. ` +
+          'Они сохранены в .harness/experiments/last-run/results.json.';
+      } else {
+        $('progressText').textContent = 'Ты остановил эксперимент до первого прогона — сохранять пока нечего.';
+      }
     } else {
       showError(error.message);
       setStatus('idle', 'Ошибка');
@@ -294,6 +311,10 @@ async function start() {
     $('startBtn').disabled = false;
     $('stopBtn').hidden = true;
     state.controller = null;
+  }
+  if (state.result?.partial) {
+    renderResult(state.result);
+    setStatus('stop', `Остановлено на ${collected.length} из ${totalRuns}`);
   }
 }
 
@@ -402,6 +423,10 @@ function averageContext(run) {
 
 function renderResult(result) {
   $('resultCard').hidden = false;
+  const partial = Boolean(result.partial);
+  $('resultTitle').textContent = partial
+    ? `Результат (частичный: ${(result.results || []).length} прогонов)`
+    : 'Результат';
   const results = result.results || [];
   const groups = groupResults(results);
 
@@ -443,7 +468,10 @@ function renderResult(result) {
     ? ''
     : 'Стоимость не посчитана: для этой модели не заданы тарифы. Сравнивай по токенам и числу шагов.';
 
-  state.lastVerdict = buildVerdict(groups);
+  const verdict = buildVerdict(groups);
+  state.lastVerdict = partial
+    ? 'ЧАСТИЧНЫЙ ПРОГОН (остановлен вручную).\n\n' + verdict + '\n\nВывод по неполным данным делать рано.'
+    : verdict;
   $('verdict').textContent = state.lastVerdict;
 }
 

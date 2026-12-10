@@ -81,6 +81,11 @@ export interface AbProgress {
   runEnd: (result: AbResult) => void;
   done: (result: { results: AbResult[]; costKnown: boolean }) => void;
   error: (message: string) => void;
+  /**
+   * Called after every finished run, so a stop or a crash never loses the runs
+   * that already happened. Optional: the CLI writes its own JSON at the end.
+   */
+  checkpoint?: (results: AbResult[], state: { running: boolean; total: number }) => void;
 }
 
 const dryRun = process.env.AB_DRY_ENDPOINT;
@@ -305,12 +310,22 @@ export async function runAbMatrix(options: {
 
   const results: AbResult[] = [];
   let index = 0;
+  const keep = (state: { running: boolean }) => {
+    try {
+      progress.checkpoint?.([...results], { running: state.running, total });
+    } catch {
+      // Сохранение не должно валить сам прогон.
+    }
+  };
   for (let repeat = 0; repeat < runs; repeat++) {
     for (const model of settings.models) {
       for (const mode of modes) {
         for (const task of tasks) {
           index += 1;
-          if (signal.aborted) throw new Error('Эксперимент остановлен.');
+          if (signal.aborted) {
+            keep({ running: false });
+            throw new Error('Эксперимент остановлен.');
+          }
           progress.runStart({ index, total, task, mode, model });
           let result: AbResult;
           try {
@@ -344,11 +359,14 @@ export async function runAbMatrix(options: {
           }
           results.push(result);
           progress.runEnd(result);
+          // Каждый законченный прогон сразу на диск: «Стоп» больше не обнуляет работу.
+          keep({ running: true });
         }
       }
     }
   }
   const priced = settings.models.some((m) => AB_PRICES[m] !== undefined);
+  keep({ running: false });
   progress.done({ results, costKnown: priced });
 }
 
@@ -358,12 +376,19 @@ export interface AbSignal {
   addEventListener?: (type: 'abort', listener: () => void, options?: { once?: boolean }) => void;
 }
 
-/** Writes a private copy of the run for debugging; nothing is committed. */
-export async function saveAbRun(workRoot: string, results: AbResult[]): Promise<string> {
+/**
+ * Writes a private copy of the run for debugging; nothing is committed. Called
+ * after every finished run, so a stopped experiment keeps what it already did.
+ */
+export async function saveAbRun(
+  workRoot: string,
+  results: AbResult[],
+  state: { running: boolean; total: number } = { running: false, total: results.length },
+): Promise<string> {
   const dir = path.join(workRoot, 'last-run');
   await mkdir(dir, { recursive: true });
   const file = path.join(dir, 'results.json');
-  await writeFile(file, JSON.stringify({ results }, null, 2));
+  await writeFile(file, JSON.stringify({ ...state, savedAt: new Date().toISOString(), results }, null, 2));
   return file;
 }
 

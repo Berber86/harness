@@ -576,6 +576,8 @@ export function createAppServer(options: AppServerOptions = {}): http.Server {
    * Streams an A/B run to the Experiment page. The key arrives per request from
    * the browser and is never written to disk.
    */
+  const experimentsDir = path.join(appDir, '.harness', 'experiments');
+
   async function handleExperimentRun(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     let body: {
       apiKey?: string;
@@ -624,7 +626,7 @@ export function createAppServer(options: AppServerOptions = {}): http.Server {
           baseURL,
         },
         abDir,
-        workRoot: path.join(appDir, '.harness', 'experiments'),
+        workRoot: experimentsDir,
         signal: current.controller.signal,
         progress: {
           start: (info) => sendSse(res, { type: 'started', runId: info.runId, total: info.total }),
@@ -638,10 +640,20 @@ export function createAppServer(options: AppServerOptions = {}): http.Server {
               model: info.model,
             }),
           runEnd: (result: AbResult) => sendSse(res, { type: 'run_end', result }),
+          // Пишем после каждого прогона: если нажать «Стоп» на 70%, первые семь
+          // строк останутся на диске и их можно будет разобрать.
+          checkpoint: (partial, state) => {
+            void saveAbRun(experimentsDir, partial, { running: state.running, total: state.total }).catch(
+              () => undefined,
+            );
+          },
           done: (result) => {
             finished = true;
             current.done = true;
-            void saveAbRun(path.join(appDir, '.harness', 'experiments'), result.results).catch(() => undefined);
+            void saveAbRun(experimentsDir, result.results, {
+              running: false,
+              total: result.results.length,
+            }).catch(() => undefined);
             sendSse(res, { type: 'done', result });
           },
           error: (message) => {

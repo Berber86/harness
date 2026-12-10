@@ -84,3 +84,46 @@ test('runAbMatrix throws when the signal is already aborted', async () => {
     await rm(abDir, { recursive: true, force: true });
   }
 });
+
+test('a stopped matrix still reports the runs it finished (nothing is lost)', async () => {
+  const abDir = await fakeTaskDir();
+  const workRoot = path.join(abDir, 'work');
+  try {
+    const checkpoints: number[] = [];
+    let cancelled: (() => void) | undefined;
+    const signal = {
+      aborted: false,
+      addEventListener: (_type: 'abort', listener: () => void) => {
+        cancelled = listener;
+      },
+    };
+    let finished = 0;
+    await assert.rejects(
+      runAbMatrix({
+        settings: { apiKey: 'test', models: ['m1'], tasks: ['alpha'], runs: 1 },
+        abDir,
+        workRoot,
+        signal,
+        progress: {
+          start: () => undefined,
+          runStart: () => undefined,
+          runEnd: () => {
+            finished += 1;
+            if (finished === 1) {
+              signal.aborted = true;
+              cancelled?.();
+            }
+          },
+          done: () => undefined,
+          error: () => undefined,
+          checkpoint: (results) => checkpoints.push(results.length),
+        },
+      }),
+      /остановлен/i,
+    );
+    // Первый прогон попал в копилку; на отмене та же копилка сохраняется ещё раз.
+    assert.deepEqual(checkpoints, [1, 1]);
+  } finally {
+    await rm(abDir, { recursive: true, force: true });
+  }
+});

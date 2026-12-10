@@ -355,6 +355,11 @@ function money(value) {
   return '$' + Number(value).toFixed(4);
 }
 
+// Пустой прочерк читается как «ноль». Если тарифа нет — говорим это словами.
+function costText(value) {
+  return value === undefined || value === null ? 'цена неизвестна' : money(value);
+}
+
 function groupResults(results) {
   const groups = new Map();
   for (const r of results) {
@@ -441,7 +446,7 @@ function renderResult(result) {
         <td>${fmt(s.context)}</td>
         <td>${fmt(s.input)}</td>
         <td>${fmt(s.output)}</td>
-        <td>${s.costKnown ? money(s.cost) : '—'}</td>
+        <td>${s.costKnown ? money(s.cost) : 'цена неизвестна'}</td>
       </tr>`;
     })
     .join('');
@@ -457,7 +462,7 @@ function renderResult(result) {
         <td>${r.toolCalls === undefined ? '—' : r.toolCalls}</td>
         <td>${fmt(r.inputTokens)}</td>
         <td>${fmt(r.outputTokens)}</td>
-        <td>${money(r.costUsd)}</td>
+        <td>${costText(r.costUsd)}</td>
         <td>${esc(stopReasonText(r))}</td>
         <td class="why">${esc(r.error || (r.toolErrors && r.toolErrors[0]) || (r.verifyOutput || '')).slice(-300)}</td>
       </tr>`,
@@ -565,7 +570,7 @@ function copyForChat() {
     lines.push(
       `${group.mode} / ${group.model}: решено ${s.passed}/${s.runs}, ` +
         `шагов ${s.turns.toFixed(1)}, контекст на шаг ${Math.round(s.context)}, ` +
-        `вход ${Math.round(s.input)}, выход ${Math.round(s.output)}, стоимость ${s.costKnown ? money(s.cost) : '—'}`,
+        `вход ${Math.round(s.input)}, выход ${Math.round(s.output)}, стоимость ${s.costKnown ? money(s.cost) : 'цена неизвестна'}`,
     );
   }
   lines.push('', state.lastVerdict || '');

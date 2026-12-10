@@ -13,6 +13,13 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
+/**
+ * Python on Windows writes to a pipe in the console code page (cp866/cp1251),
+ * so `verify.py` output with «Ü» or «—» would reach us as mojibake and read as
+ * a model failure. Force UTF-8 for every Python process we start.
+ */
+const PYTHON_ENV = { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' };
+
 const isWindows = process.platform === 'win32';
 
 /**
@@ -34,6 +41,7 @@ export async function pythonExecutable(): Promise<string> {
       const { stdout, stderr } = await execFileAsync(candidate, ['--version'], {
         timeout: 15_000,
         windowsHide: true,
+        env: PYTHON_ENV,
       });
       const version = `${stdout}${stderr}`.trim();
       // Windows may have the Microsoft Store stub: it starts, but it is not Python.
@@ -106,6 +114,7 @@ async function runCheck(
       timeout: timeoutMs,
       maxBuffer: 2 * 1024 * 1024,
       windowsHide: true,
+      env: PYTHON_ENV,
     });
     return { passed: true, output: (stdout + stderr).trim().slice(-2000) };
   } catch (error) {
@@ -168,6 +177,7 @@ export async function prepareTaskDir(sourceDir: string, destDir: string): Promis
       cwd: destDir,
       timeout: 60_000,
       windowsHide: true,
+      env: PYTHON_ENV,
     });
   } catch (error) {
     const failure = error as { stdout?: string; stderr?: string; message?: string };

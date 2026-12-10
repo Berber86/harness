@@ -127,3 +127,52 @@ test('a stopped matrix still reports the runs it finished (nothing is lost)', as
     await rm(abDir, { recursive: true, force: true });
   }
 });
+
+
+test('проверка окружения говорит «нет bash» и «нет Python», а не молчит', async () => {
+  const { checkExperimentEnv } = await import('../src/server/ab.js');
+  const abDir = path.resolve('ab');
+
+  const withCmd = await checkExperimentEnv(abDir, { kind: 'cmd', label: 'cmd.exe' });
+  assert.equal(withCmd.ok, false);
+  assert.ok(
+    withCmd.problems.some((p) => /Нет bash/.test(p)),
+    'на cmd.exe человек должен увидеть, что сравнение будет нечестным',
+  );
+  assert.ok(withCmd.hints.some((h) => /Git for Windows/.test(h)), 'и что поставить');
+  assert.equal(withCmd.tasks.total, 5);
+  assert.deepEqual(withCmd.tasks.missingTasks, []);
+
+  const withBash = await checkExperimentEnv(abDir, { kind: 'bash', label: '/bin/bash' });
+  assert.ok(
+    !withBash.problems.some((p) => /Нет bash/.test(p)),
+    'с настоящим bash этой проблемы быть не должно',
+  );
+});
+
+test('пробный прогон идёт без ключа, без сети и помечает результаты как dry', async () => {
+  const abDir = await fakeTaskDir();
+  try {
+    const results: import('../src/server/ab.js').AbResult[] = [];
+    let done: { results: import('../src/server/ab.js').AbResult[]; costKnown: boolean } | undefined;
+    await runAbMatrix({
+      settings: { apiKey: '', models: ['пробная'], tasks: ['alpha'], runs: 1, dry: true },
+      abDir,
+      workRoot: path.join(abDir, 'work'),
+      signal: { aborted: false },
+      progress: {
+        start: () => undefined,
+        runStart: () => undefined,
+        runEnd: (r) => results.push(r),
+        done: (r) => (done = r),
+        error: () => undefined,
+      },
+    });
+    assert.equal(results.length, 2, 'guided и freehand — по одному прогону');
+    assert.ok(results.every((r) => r.dry === true), 'результаты должны быть помечены как пробные');
+    assert.ok(results.every((r) => (r.toolCalls ?? 0) >= 1), 'фальшивая модель должна вызвать инструмент');
+    assert.ok(done, 'done должен прийти');
+  } finally {
+    await rm(abDir, { recursive: true, force: true });
+  }
+});

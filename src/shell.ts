@@ -173,7 +173,9 @@ export async function runShellCommand(command: string, options: ShellRunOptions)
       windowsHide: true,
       // A new process group lets us kill grandchildren on POSIX.
       detached: !isWindows,
-      env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+      // UTF-8 for whatever the shell starts: on Windows `python` otherwise
+      // prints in cp866 and a Cyrillic task error becomes mojibake.
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
       // Closed stdin, not an open pipe: a bare `find` / `cat` waits for input
       // forever and burns a 10 s timeout per model turn (on Windows `find` with
       // no files reads stdin). With stdin closed it exits at once.

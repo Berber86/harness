@@ -20,7 +20,7 @@ import {
 import { GUIDED_SYSTEM_PROMPT } from '../agent/guided-prompt.js';
 import type { ModelProvider } from '../index.js';
 
-import { modelPlatformNote, prepareTaskDir, verifyTask } from '../runtime.js';
+import { modelPlatformNote, prepareTaskDir, pythonExecutable, verifyTask } from '../runtime.js';
 import { shellInfo } from '../shell.js';
 
 /** Prices per 1M tokens. Defaults are deliberately low guesses, never used silently. */
@@ -49,6 +49,8 @@ export interface AbRunSettings {
   tasks?: string[];
   runs?: number;
   baseURL?: string;
+  /** Пробный прогон из браузера: фальшивая модель, без сети и без денег. */
+  dry?: boolean;
 }
 
 export interface AbResult {
@@ -73,6 +75,8 @@ export interface AbResult {
   shell?: string;
   /** Сколько инструментов модель вызвала за прогон: 0 значит «не умеет tool calling». */
   toolCalls?: number;
+  /** Пробный прогон: модель была фальшивая, деньги не тратились. */
+  dry?: boolean;
 }
 
 export interface AbProgress {
@@ -91,6 +95,34 @@ export interface AbProgress {
 const dryRun = process.env.AB_DRY_ENDPOINT;
 
 /**
+ * A fake model for the free «пробный прогон» button: one `bash` call, then a final
+ * answer. It exercises the real pipeline (agent loop, tool execution, timeout,
+ * verify, checkpoint, SSE) without a network call, so a Windows-only breakage
+ * shows up before any money is spent.
+ */
+function fakeProvider(): ModelProvider {
+  return {
+    name: 'fake',
+    async *chat(request) {
+      const sawTool = request.messages.some((m) => m.role === 'tool');
+      if (!sawTool) {
+        yield {
+          type: 'tool_call',
+          index: 0,
+          id: `fake-${Date.now()}`,
+          name: 'bash',
+          argumentsDelta: JSON.stringify({ command: 'echo fake-run-ok' }),
+        };
+        yield { type: 'done', stopReason: 'tool_use', usage: { inputTokens: 300, outputTokens: 30 } };
+        return;
+      }
+      yield { type: 'text_delta', text: 'Пробный прогон завершён.' };
+      yield { type: 'done', stopReason: 'end_turn', usage: { inputTokens: 100, outputTokens: 10 } };
+    },
+  };
+}
+
+/**
  * The transport listens for abort and calls removeEventListener; a fake signal
  * (tests) that lacks it would crash the socket layer, so the runner normalises it.
  */
@@ -105,6 +137,7 @@ function asSignal(signal: AbSignal): AbortSignal {
 }
 
 function providerFor(settings: AbRunSettings): ModelProvider {
+  if (settings.dry) return fakeProvider();
   if (dryRun) {
     return openaiCompatibleProvider({ apiKey: 'dry', baseURL: dryRun });
   }
@@ -277,6 +310,7 @@ async function runOne(
       maxTurns: profile.maxTurns,
       shell: shell.label,
       toolCalls: samples.reduce((n, sample) => n + sample.toolCalls.length, 0),
+      ...(settings.dry ? { dry: true } : {}),
     };
   } catch (error) {
     return {
@@ -390,6 +424,61 @@ export async function saveAbRun(
   const file = path.join(dir, 'results.json');
   await writeFile(file, JSON.stringify({ ...state, savedAt: new Date().toISOString(), results }, null, 2));
   return file;
+}
+
+export interface ExperimentEnvCheck {
+  ok: boolean;
+  shell: { kind: 'bash' | 'cmd'; label: string };
+  python?: { ok: boolean; version?: string; error?: string };
+  tasks: { total: number; missingTasks: string[] };
+  /** Что именно сломано — по-русски, чтобы человек понимал, что ставить. */
+  problems: string[];
+  hints: string[];
+}
+
+/**
+ * Бесплатная проверка перед платным прогоном. На Windows всё, что здесь
+ * проверяется, ломалось молча: нет Python, шелл cmd.exe, кодировка не UTF-8.
+ */
+export async function checkExperimentEnv(
+  abDir: string,
+  shell: { kind: 'bash' | 'cmd'; label: string },
+): Promise<ExperimentEnvCheck> {
+  const problems: string[] = [];
+  const hints: string[] = [];
+
+  let python: ExperimentEnvCheck['python'];
+  try {
+    const exe = await pythonExecutable();
+    python = { ok: true, version: exe };
+  } catch (error) {
+    python = { ok: false, error: (error as Error).message };
+    problems.push('Не найден Python 3 — проверки задач не смогут запуститься, все прогоны будут «не решено».');
+    hints.push('Поставь Python с python.org и обязательно отметь «Add python.exe to PATH», затем перезапусти помощника.');
+  }
+
+  // Задачи и их проверки: на Windows частые грабли — задача осталась старой
+  // (verify.sh вместо verify.py) или папка lab скопирована частично.
+  const lists = await listAbTasks(abDir);
+  const missingTasks: string[] = [];
+  for (const task of lists) {
+    const dir = path.join(abDir, 'tasks', task.id);
+    const hasVerify = (await pathExists(path.join(dir, 'verify.py'))) || (await pathExists(path.join(dir, 'verify.sh')));
+    const hasTask = await pathExists(path.join(dir, 'task.md'));
+    if (!hasVerify || !hasTask) missingTasks.push(task.id);
+  }
+  if (!lists.length) {
+    problems.push('В папке задач пусто — эксперимент нечего запускать. Перезапусти start.bat, он копирует задачи в lab.');
+  } else if (missingTasks.length) {
+    problems.push(`У задач ${missingTasks.join(', ')} нет task.md или проверки. Перезапусти start.bat (обновит папку lab).`);
+  }
+
+  if (shell.kind === 'cmd') {
+    problems.push('Нет bash: режим «как в статье» пишет bash-команды в cmd.exe и проигрывает по синтаксису, а не по уму.');
+    hints.push('Поставь Git for Windows (https://git-scm.com/download/win) — он приносит bash, и сравнение станет честным.');
+  }
+
+  return { ok: problems.length === 0, shell, ...(python ? { python } : {}), tasks: { total: lists.length, missingTasks }, problems, hints };
 }
 
 /** Used by tests: is this a fake (dry) run? */

@@ -196,17 +196,18 @@ function selectedTasks() {
 
 /* ---------- запуск ---------- */
 
-async function start() {
+async function start(dry = false) {
   if (state.running) return;
   $('errorBox').hidden = true;
 
   const apiKey = $('apiKey').value.trim();
-  if (!apiKey) {
+  // Пробному прогону ключ не нужен: модель фальшивая, сеть не используется.
+  if (!apiKey && !dry) {
     showError('Вставь ключ HydraAI в поле выше — он тот же, что в чате.');
     $('apiKey').focus();
     return;
   }
-  const models = selectedModels();
+  const models = dry ? ['пробная модель'] : selectedModels();
   if (!models.length) {
     showError('Выбери хотя бы одну модель.');
     return;
@@ -217,7 +218,7 @@ async function start() {
     return;
   }
 
-  localStorage.setItem('harness.apiKey', apiKey);
+  if (apiKey) localStorage.setItem('harness.apiKey', apiKey);
   savePrefs();
 
   state.running = true;
@@ -228,8 +229,9 @@ async function start() {
   $('barFill').style.width = '0%';
   $('progressText').textContent = 'Готовлю задачи…';
   $('startBtn').disabled = true;
+  $('dryBtn').disabled = true;
   $('stopBtn').hidden = false;
-  setStatus('run', 'Идёт эксперимент');
+  setStatus('run', dry ? 'Пробный прогон (бесплатно)' : 'Идёт эксперимент');
 
   state.controller = new AbortController();
   // Плановое число прогонов приходит от сервера (`started.total`).
@@ -242,7 +244,7 @@ async function start() {
     const response = await fetch('/api/ab/run', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ apiKey, models, tasks, runs: state.runs }),
+      body: JSON.stringify({ apiKey, models, tasks, runs: state.runs, ...(dry ? { dry: true } : {}) }),
       signal: state.controller.signal,
     });
     if (!response.ok) {
@@ -284,8 +286,11 @@ async function start() {
 
     if (!state.result) throw new Error('Эксперимент закончился без результата.');
     renderResult(state.result);
-    setStatus('done', 'Готово');
-    $('progressText').textContent = 'Эксперимент завершён. Результат ниже.';
+    setStatus('done', dry ? 'Пробный прогон прошёл' : 'Готово');
+    $('progressText').textContent = dry
+      ? 'Пробный прогон завершён: вся обвязка (шелл, инструменты, проверки, сохранение) отработала. ' +
+        'Денег не потрачено. Если здесь ошибка — платный прогон тоже упадёт, сначала почини её.'
+      : 'Эксперимент завершён. Результат ниже.';
   } catch (error) {
     if (state.controller.signal.aborted) {
       setStatus('stop', 'Остановлено');
@@ -309,6 +314,7 @@ async function start() {
   } finally {
     state.running = false;
     $('startBtn').disabled = false;
+    $('dryBtn').disabled = false;
     $('stopBtn').hidden = true;
     state.controller = null;
   }
@@ -429,9 +435,12 @@ function averageContext(run) {
 function renderResult(result) {
   $('resultCard').hidden = false;
   const partial = Boolean(result.partial);
-  $('resultTitle').textContent = partial
-    ? `Результат (частичный: ${(result.results || []).length} прогонов)`
-    : 'Результат';
+  const dry = (result.results || []).some((r) => r && r.dry);
+  $('resultTitle').textContent = dry
+    ? 'Результат пробного прогона (модель была фальшивая, денег не потрачено)'
+    : partial
+      ? `Результат (частичный: ${(result.results || []).length} прогонов)`
+      : 'Результат';
   const results = result.results || [];
   const groups = groupResults(results);
 
@@ -474,9 +483,13 @@ function renderResult(result) {
     : 'Стоимость не посчитана: для этой модели не заданы тарифы. Сравнивай по токенам и числу шагов.';
 
   const verdict = buildVerdict(groups);
-  state.lastVerdict = partial
-    ? 'ЧАСТИЧНЫЙ ПРОГОН (остановлен вручную).\n\n' + verdict + '\n\nВывод по неполным данным делать рано.'
-    : verdict;
+  state.lastVerdict = dry
+    ? 'ПРОБНЫЙ ПРОГОН (фальшивая модель, денег не потрачено).\n\n' +
+      'Это проверка обвязки, а не сравнение режимов: модель здесь ничего не решает. ' +
+      'Если ошибок нет — запускай настоящий прогон.'
+    : partial
+      ? 'ЧАСТИЧНЫЙ ПРОГОН (остановлен вручную).\n\n' + verdict + '\n\nВывод по неполным данным делать рано.'
+      : verdict;
   $('verdict').textContent = state.lastVerdict;
 }
 
@@ -647,7 +660,32 @@ for (const button of document.querySelectorAll('#runsPicker .seg')) {
   });
 }
 
-$('startBtn').addEventListener('click', start);
+$('startBtn').addEventListener('click', () => start(false));
+$('dryBtn').addEventListener('click', () => start(true));
+$('envBtn').addEventListener('click', checkEnv);
+
+/** Бесплатная проверка: Python, шелл, задачи. Ничего не запускает и не тратит. */
+async function checkEnv() {
+  const box = $('envBox');
+  box.hidden = false;
+  box.innerHTML = 'Проверяю…';
+  try {
+    const response = await fetch('/api/ab/env');
+    const env = await response.json();
+    if (env.ok) {
+      box.innerHTML =
+        '<b>Окружение в порядке.</b> Шелл: ' + esc(env.shell?.label || '?') +
+        ', Python: ' + esc(env.python?.version || 'найден') +
+        ', задач: ' + Number(env.tasks?.total || 0) + '. Можно запускать пробный прогон.';
+      return;
+    }
+    const problems = (env.problems || []).map((p) => '• ' + esc(p)).join('<br>');
+    const hints = (env.hints || []).map((h) => '→ ' + esc(h)).join('<br>');
+    box.innerHTML = '<b>До платного прогона надо починить:</b><br>' + problems + (hints ? '<br><br>' + hints : '');
+  } catch (error) {
+    box.innerHTML = 'Не удалось проверить окружение: ' + esc(error.message);
+  }
+}
 $('stopBtn').addEventListener('click', stop);
 $('copyBtn').addEventListener('click', copyForChat);
 $('modelRefresh').addEventListener('click', refreshModels);

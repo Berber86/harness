@@ -74,10 +74,14 @@
       </div>
 
       <div id="shellNote" class="warning-box" hidden></div>
+      <div id="envBox" class="warning-box" hidden></div>
       <div class="actions">
         <button id="startBtn" class="btn btn-primary">▶ Запустить эксперимент</button>
-        <span class="muted small">Можно не закрывать вкладку: всё идёт на твоём компьютере.</span>
+        <button id="dryBtn" class="btn" type="button" title="Без сети и без денег: проверяет Python, шелл, задачи и всю обвязку">🧪 Пробный прогон (бесплатно)</button>
+        <button id="envBtn" class="btn" type="button" title="Проверить Python, шелл и папку задач, ничего не запуская">Проверить окружение</button>
       </div>
+      <p class="muted small">Пробный прогон подставляет фальшивую модель: настоящая не вызывается, денег не тратится.
+        Кнопка «Старт» — уже настоящий прогон, он тратит токены.</p>
       <div id="errorBox" class="error-box" hidden></div>
     </section>
 

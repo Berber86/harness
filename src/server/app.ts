@@ -41,7 +41,7 @@ import type {
   Usage,
 } from '../index.js';
 import { buildZip } from './zip.js';
-import { listAbTasks, runAbMatrix, saveAbRun } from './ab.js';
+import { checkExperimentEnv, listAbTasks, runAbMatrix, saveAbRun } from './ab.js';
 import { killAllShells, shellInfo } from '../shell.js';
 import type { AbResult } from './ab.js';
 import { createLongTimeoutFetch, formatNetworkError } from '../providers/fetch-retry.js';
@@ -624,6 +624,7 @@ export function createAppServer(options: AppServerOptions = {}): http.Server {
           ...(tasks.length ? { tasks } : {}),
           runs: body.runs,
           baseURL,
+          ...(body.dry ? { dry: true } : {}),
         },
         abDir,
         workRoot: experimentsDir,
@@ -1040,6 +1041,14 @@ export function createAppServer(options: AppServerOptions = {}): http.Server {
                 // в cmd.exe и проигрывает не «по уму», а по синтаксису.
                 shell: { kind: shell.kind, label: shell.label },
               });
+              return;
+            }
+            case '/api/ab/env': {
+              // Бесплатная проверка окружения до платного прогона: Python, шелл,
+              // задачи на месте — именно это на Windows ломалось молча.
+              const shell = await shellInfo();
+              const env = await checkExperimentEnv(abDir, shell);
+              sendJson(res, 200, env);
               return;
             }
             case '/api/roles':

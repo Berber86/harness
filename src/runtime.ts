@@ -59,16 +59,25 @@ export async function pythonExecutable(): Promise<string> {
  * knows which shell it is actually driving. `execFile` uses cmd.exe on Windows,
  * and there is no `python3` there.
  */
-export function modelPlatformNote(): string {
-  if (isWindows) {
-    return (
-      'Платформа: Windows. Команды bash-инструмента выполняются через cmd.exe, а не bash: ' +
-      'не используй heredoc (<<EOF), export, grep, ls, cat — вместо них dir, type, findstr, where. ' +
-      'Python называется python (не python3). Файлы создавай и правь инструментами записи, а не через cat. ' +
-      'Пути пиши с прямыми слэшами или экранируй.'
-    );
-  }
-  return 'Платформа: Linux/macOS (sh/bash). Python называется python3.';
+/** Windows + Git Bash: real bash, but `python`, not `python3`. */
+export const WINDOWS_BASH_NOTE =
+  'Платформа: Windows, команды идут в Git Bash (настоящий bash). Синтаксис bash работает. ' +
+  'Python называется python (не python3). Пути можно писать с прямыми слэшами.';
+
+/** Windows without Git Bash: cmd.exe. Names what breaks, including bare `find`. */
+export const WINDOWS_CMD_NOTE =
+  'Платформа: Windows. Команды bash-инструмента выполняются через cmd.exe, а не bash: ' +
+  'не используй heredoc (<<EOF), export, grep, ls, cat — вместо них dir, type, findstr, where. ' +
+  'Python называется python (не python3). Файлы создавай и правь инструментами записи, а не через cat. ' +
+  'Пути пиши с прямыми слэшами или экранируй. Команда `find` в cmd.exe без имени файла читает ввод — ' +
+  'всегда передавай ей файл.';
+
+export const POSIX_NOTE = 'Платформа: Linux/macOS (sh/bash). Python называется python3.';
+
+export function modelPlatformNote(shell?: { kind: 'bash' | 'cmd'; label: string }): string {
+  if (shell?.kind === 'bash') return isWindows ? WINDOWS_BASH_NOTE : POSIX_NOTE;
+  if (isWindows) return WINDOWS_CMD_NOTE;
+  return POSIX_NOTE;
 }
 
 export interface VerifyResult {

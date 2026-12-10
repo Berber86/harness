@@ -237,7 +237,7 @@ async function runOne(
       session,
       cwd: taskDir,
       sessionDir,
-      systemPrompt: `${mode === 'guided' ? GUIDED_SYSTEM_PROMPT : profile.systemPrompt}\n\n${modelPlatformNote()}`,
+      systemPrompt: `${mode === 'guided' ? GUIDED_SYSTEM_PROMPT : profile.systemPrompt}\n\n${modelPlatformNote(shell)}`,
       tools: profile.tools,
       ...(profile.context ? { context: profile.context } : {}),
       maxTurns: config.maxTurns ?? profile.maxTurns,

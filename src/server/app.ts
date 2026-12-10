@@ -42,7 +42,7 @@ import type {
 } from '../index.js';
 import { buildZip } from './zip.js';
 import { listAbTasks, runAbMatrix, saveAbRun } from './ab.js';
-import { shellInfo } from '../shell.js';
+import { killAllShells, shellInfo } from '../shell.js';
 import type { AbResult } from './ab.js';
 import { createLongTimeoutFetch, formatNetworkError } from '../providers/fetch-retry.js';
 import {
@@ -1088,6 +1088,9 @@ export function createAppServer(options: AppServerOptions = {}): http.Server {
             await readBody(req).catch(() => '');
             if (experiment && !experiment.done) experiment.controller.abort();
             experiment = null;
+            // «Стоп» должен останавливать и то, что модель уже запустила: на
+            // Windows дочерний процесс cmd.exe переживает его завершение.
+            killAllShells();
             sendJson(res, 200, { cancelled: true });
             return;
           }

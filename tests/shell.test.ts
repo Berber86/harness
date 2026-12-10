@@ -3,7 +3,13 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { runShellCommand, shellInfo, shellPlan } from '../src/shell.js';
+import {
+  killAllShells,
+  liveShellCount,
+  runShellCommand,
+  shellInfo,
+  shellPlan,
+} from '../src/shell.js';
 
 /**
  * The bash tool used to run commands through `child_process.exec`, which cannot
@@ -77,4 +83,54 @@ test('the tool runs in the workspace and sees the files there', async () => {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('a background job does not outlive the command that started it', async () => {
+  // Windows: child of cmd.exe survives cmd.exe, so a `start /b` or a stray
+  // `python server.py &` kept running after the tool returned (8-10 `find`
+  // processes at 10% CPU in a real run). POSIX: `sleep 30 &`.
+  const result = await runShellCommand('sleep 30 >/dev/null 2>&1 & echo "pid=$!"', {
+    cwd: tmpdir(),
+    timeoutMs: 10_000,
+    maxOutputBytes: 1_000,
+  });
+  assert.equal(result.code, 0);
+  const pid = Number((result.stdout.match(/pid=(\d+)/) ?? [])[1]);
+  assert.ok(Number.isFinite(pid) && pid > 0, `no pid in ${result.stdout}`);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  let alive = true;
+  try {
+    process.kill(pid, 0);
+  } catch {
+    alive = false;
+  }
+  if (alive) {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // ignore
+    }
+  }
+  assert.equal(alive, false, `background process ${pid} survived its tool call`);
+});
+
+test('stdin is closed, so a command that reads it does not hang', async () => {
+  // `find` with no files (Windows) and `cat` (any OS) read stdin. With an open
+  // pipe they waited for the full timeout, then the next model turn repeated it.
+  const started = Date.now();
+  const result = await runShellCommand('cat', { cwd: tmpdir(), timeoutMs: 9_000, maxOutputBytes: 1_000 });
+  assert.equal(result.timedOut, false);
+  assert.equal(result.code, 0);
+  assert.ok(Date.now() - started < 5_000, 'cat must not wait for a timeout');
+});
+
+test('killAllShells stops whatever is still running', async () => {
+  const pending = runShellCommand('sleep 30', { cwd: tmpdir(), timeoutMs: 20_000, maxOutputBytes: 1_000 });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(liveShellCount(), 1);
+  killAllShells();
+  const result = await pending;
+  assert.equal(result.aborted, false);
+  assert.equal(result.code, null);
+  assert.equal(liveShellCount(), 0);
 });

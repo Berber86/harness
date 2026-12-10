@@ -11,6 +11,12 @@ import {
   formatMeter,
   freehandPrompt,
 } from '../src/index.js';
+import {
+  modelPlatformNote,
+  POSIX_NOTE,
+  WINDOWS_BASH_NOTE,
+  WINDOWS_CMD_NOTE,
+} from '../src/runtime.js';
 import { MemoryStore, ScriptedProvider } from './helpers.js';
 
 /**
@@ -190,4 +196,15 @@ test('a broken transcript edit is reported to the model and the previous context
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('the platform note matches the shell that actually runs the command', () => {
+  // Тексты проверяем напрямую: на Linux ветка cmd.exe иначе недостижима.
+  assert.match(WINDOWS_CMD_NOTE, /cmd\.exe/);
+  assert.match(WINDOWS_CMD_NOTE, /find/, 'bare `find` in cmd.exe reads stdin — the model must be told');
+  assert.match(WINDOWS_BASH_NOTE, /Git Bash/);
+  assert.doesNotMatch(WINDOWS_BASH_NOTE, /cmd\.exe/, 'Git Bash must not be described as cmd.exe');
+  assert.match(POSIX_NOTE, /Linux\/macOS/);
+  // И то, что выбор идёт по реальному шеллу, а не по одной платформе.
+  assert.equal(modelPlatformNote({ kind: 'bash', label: 'Git Bash' }), process.platform === 'win32' ? WINDOWS_BASH_NOTE : POSIX_NOTE);
 });

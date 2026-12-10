@@ -80,7 +80,8 @@ export function shellInfo(): Promise<ShellInfo> {
         modelNote:
           'Shell: cmd.exe on Windows — NOT bash. No heredoc (<<EOF), no `export`, no `grep/ls/cat/which`; ' +
           'use `dir`, `type`, `findstr`, `where`. Python is `python`. Write files with the write/edit tools, ' +
-          'not with shell redirection.',
+          'not with shell redirection. `find` here is C:\\Windows\\System32\\find.exe, not GNU find: ' +
+          'without a file argument it waits for input and hangs — always pass a file.',
       };
     })();
   }
@@ -125,6 +126,25 @@ export interface ShellRunResult {
   overflow: boolean;
 }
 
+/**
+ * PIDs of command processes that are still running. The tool itself is short,
+ * but a command can leave children behind (`find /` in the background, `python
+ * server.py &`), and on Windows a child of cmd.exe is not killed when cmd.exe
+ * exits. The registry lets «Стоп» and shutdown take those leftovers down too.
+ */
+const livePids = new Set<number>();
+
+/** Kill every command tree we started that is still alive. Used on stop/shutdown. */
+export function killAllShells(): void {
+  for (const pid of livePids) killTree(pid);
+  livePids.clear();
+}
+
+/** Only for tests and for the shutdown path. */
+export function liveShellCount(): number {
+  return livePids.size;
+}
+
 function killTree(pid: number | undefined): void {
   if (!pid) return;
   if (isWindows) {
@@ -154,7 +174,12 @@ export async function runShellCommand(command: string, options: ShellRunOptions)
       // A new process group lets us kill grandchildren on POSIX.
       detached: !isWindows,
       env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+      // Closed stdin, not an open pipe: a bare `find` / `cat` waits for input
+      // forever and burns a 10 s timeout per model turn (on Windows `find` with
+      // no files reads stdin). With stdin closed it exits at once.
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
+    if (child.pid) livePids.add(child.pid);
 
     let stdout = '';
     let stderr = '';
@@ -168,7 +193,11 @@ export async function runShellCommand(command: string, options: ShellRunOptions)
       settled = true;
       clearTimeout(timer);
       options.signal?.removeEventListener('abort', onAbort);
-      if (killReason) killTree(child.pid);
+      // A command that ended normally may still have left a background job
+      // (`sleep 30 &`, `start /b …`). Kill the whole tree either way: nothing
+      // the tool started should outlive the tool call.
+      killTree(child.pid);
+      if (child.pid) livePids.delete(child.pid);
       resolve({ stdout, stderr, code, timedOut, aborted, overflow });
     };
 
@@ -209,6 +238,7 @@ export async function runShellCommand(command: string, options: ShellRunOptions)
       settled = true;
       clearTimeout(timer);
       options.signal?.removeEventListener('abort', onAbort);
+      if (child.pid) livePids.delete(child.pid);
       reject(error);
     });
     child.on('close', (code) => finish(code));

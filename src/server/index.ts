@@ -1,3 +1,4 @@
+import { killAllShells } from '../shell.js';
 import { createAppServer } from './app.js';
 
 const port = Number(process.env.PORT ?? 8787);
@@ -47,6 +48,13 @@ server.on('error', (error: NodeJS.ErrnoException) => {
   console.error('Не удалось запустить программу:', error.message);
   process.exit(1);
 });
+
+// Окно закрыли — не оставляем за собой команды, которые модель успела запустить.
+// `exit` срабатывает и на обычный выход, и на process.exit(0) из /__shutdown.
+process.on('exit', () => killAllShells());
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+  process.on(signal, () => process.exit(0));
+}
 
 server.listen(port, '0.0.0.0', () => {
   console.log(`Мой помощник открыт: http://localhost:${port}`);

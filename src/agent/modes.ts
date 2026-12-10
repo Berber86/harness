@@ -68,9 +68,10 @@ After each turn the framework appends one line with the turn number, the current
  */
 export function freehandBashDescription(shellNote: string): string {
   return (
-    'Run a shell command in the workspace. Returns combined stdout+stderr and the exit code; ' +
-    'the process tree is killed after timeout_s seconds. For a job that should keep running, start it ' +
-    'detached and log to a file, then read the log later. ' +
+    'Run a shell command in the workspace. Returns combined stdout+stderr and the exit code. ' +
+    'The command must finish on its own: everything it started is killed when it returns (and the ' +
+    'whole tree is killed after timeout_s seconds), so long-running background jobs are not supported ' +
+    'and stdin is closed — commands that wait for input exit at once. ' +
     shellNote
   );
 }

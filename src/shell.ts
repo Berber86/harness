@@ -101,9 +101,12 @@ export interface ShellPlan {
 /** How to run one already-quoted-free command string in this shell. */
 export function shellPlan(info: ShellInfo, command: string): ShellPlan {
   if (info.kind === 'bash') {
-    // -l matters on Windows: the login profile puts Git's /usr/bin on PATH, so
-    // `ls`, `grep` and `sed` exist for a model that reaches for them.
-    return { file: info.file, args: ['-lc', command] };
+    // ВАЖНО: не `-lc`. `-l` читает login-профиль, а `/etc/profile` в Git Bash
+    // (и обычный `~/.bash_profile` с `cd $HOME`) меняет рабочий каталог на
+    // домашний. Модель писала `hist.py` — файл попадал в C:\Users\...,
+    // проверка его не находила, и задача считалась проваленной. PATH нужен, но
+    // профиль — нет: `-c` с явным `cd` в каталог задачи.
+    return { file: info.file, args: ['-c', command] };
   }
   return { file: info.file, args: ['/d', '/s', '/c', command] };
 }
@@ -113,6 +116,8 @@ export interface ShellRunOptions {
   timeoutMs: number;
   maxOutputBytes: number;
   signal?: AbortSignal;
+  /** Extra environment for this command (tests, mostly). */
+  env?: Record<string, string>;
 }
 
 export interface ShellRunResult {
@@ -175,7 +180,7 @@ export async function runShellCommand(command: string, options: ShellRunOptions)
       detached: !isWindows,
       // UTF-8 for whatever the shell starts: on Windows `python` otherwise
       // prints in cp866 and a Cyrillic task error becomes mojibake.
-      env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1', ...options.env },
       // Closed stdin, not an open pipe: a bare `find` / `cat` waits for input
       // forever and burns a 10 s timeout per model turn (on Windows `find` with
       // no files reads stdin). With stdin closed it exits at once.

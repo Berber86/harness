@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -18,12 +18,28 @@ import {
  * tests pin the behaviour that replaced it.
  */
 
-test('the shell is a real bash with -lc, so the model can use bash syntax', async () => {
+test('bash runs with -c and never reads a login profile', async () => {
   const info = await shellInfo();
   if (process.platform === 'win32') return; // Windows may legitimately be cmd.exe
   assert.equal(info.kind, 'bash');
   const plan = shellPlan(info, 'echo x');
-  assert.deepEqual(plan.args.slice(0, 1), ['-lc']);
+  // `-lc` читает login-профиль, а он делает `cd $HOME`: модель писала файл
+  // в домашний каталог, проверка задачи его не находила («нет файла hist.py»).
+  assert.deepEqual(plan.args.slice(0, 1), ['-c']);
+});
+
+test('the working directory survives the shell start-up', async () => {
+  // Профиль с `cd $HOME` не должен уводить команду из каталога задачи.
+  const dir = await mkdtemp(path.join(tmpdir(), 'harness-cwd-'));
+  const home = await mkdtemp(path.join(tmpdir(), 'harness-home-'));
+  try {
+    await writeFile(path.join(home, '.bash_profile'), 'cd "$HOME"\n');
+    const result = await runShellCommand('pwd', { cwd: dir, timeoutMs: 10_000, maxOutputBytes: 1_000, env: { HOME: home } });
+    assert.equal(result.stdout.trim().toLowerCase(), dir.toLowerCase());
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
 });
 
 test('runs a command and returns stdout, stderr and the exit code', async () => {

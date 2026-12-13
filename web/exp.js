@@ -270,9 +270,13 @@ async function start(dry = false) {
           $('barFill').style.width = percent + '%';
           const row = document.createElement('div');
           row.className = 'row';
+          // Почему не решено — сразу здесь: иначе человек видит «не решено» и не знает,
+          // это модель не смогла или прогон упал на первом же шаге.
+          const why = resultWhy(event.result);
           row.innerHTML =
             `<b>${percent}%</b> ${esc(MODE_LABELS[event.result.mode] || event.result.mode)} · ${esc(event.result.model)} · ${esc(event.result.task)}` +
-            ` — <span class="${event.result.passed ? 'ok' : 'bad'}">${event.result.passed ? 'решено' : 'не решено'}</span>`;
+            ` — <span class="${event.result.passed ? 'ok' : 'bad'}">${event.result.passed ? 'решено' : 'не решено'}</span>` +
+            (why ? `<span class="why-line">${esc(why)}</span>` : '');
           $('live').appendChild(row);
           break;
         }
@@ -411,6 +415,21 @@ function stats(group) {
 }
 
 /** Почему прогон закончился — по-русски, чтобы 60 шагов не выглядели загадкой. */
+/**
+ * Короткая причина в одну строку для ленты прогресса. Порядок важен: сам факт
+ * падения прогона («прогон упал с ошибкой») перекрывает любые догадки о модели.
+ */
+function resultWhy(r) {
+  if (r.passed) return '';
+  if (r.stopReason === 'error' && r.error) return r.error.replace(/\s+/g, ' ').slice(0, 220);
+  if ((r.toolCalls || 0) === 0) return 'модель ни разу не вызвала инструмент — похоже, дело в модели или ключе, а не в задаче';
+  const toolError = (r.toolErrors || [])[0];
+  if (toolError) return 'ошибка инструмента: ' + toolError.slice(0, 200);
+  if (r.stopReason === 'max_turns') return `упёрлась в лимит ${r.maxTurns || ''} шагов`;
+  const verify = (r.verifyOutput || '').replace(/\s+/g, ' ').slice(0, 200);
+  return verify ? 'проверка: ' + verify : '';
+}
+
 function stopReasonText(r) {
   switch (r.stopReason) {
     case 'end_turn':

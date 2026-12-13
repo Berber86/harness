@@ -271,9 +271,16 @@ async function runOne(
     let lastStopReason: string | undefined;
     let lastTurns = 0;
     let lastText = '';
+    // Ошибка провайдера (HTTP 400 «tools not supported», 401, обрыв) приходит
+    // отдельным событием. Раньше мы его теряли, и человек видел «модель не
+    // вызывает инструменты» вместо «API ответил 400».
+    let runError: string | undefined;
     for await (const event of agent.stream('Do the task in task.md. Reply without a tool call when you are done.', { signal })) {
       if (event.type === 'tool_end' && event.result.isError && toolErrors.length < 3) {
         toolErrors.push(String(event.result.content).replace(/\s+/g, ' ').slice(0, 300));
+      }
+      if (event.type === 'error') {
+        runError = event.error.message.replace(/\s+/g, ' ').slice(0, 600);
       }
       if (event.type === 'done') {
         lastStopReason = event.result.stopReason;
@@ -305,6 +312,7 @@ async function runOne(
       ...(cost !== undefined ? { costUsd: cost } : {}),
       elapsedMs: Date.now() - started,
       stopReason: result.stopReason,
+      ...(runError ? { error: runError } : {}),
       verifyOutput: checked.output,
       ...(toolErrors.length ? { toolErrors } : {}),
       maxTurns: profile.maxTurns,

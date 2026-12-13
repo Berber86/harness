@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -173,6 +175,42 @@ test('пробный прогон идёт без ключа, без сети и
     assert.ok(results.every((r) => (r.toolCalls ?? 0) >= 1), 'фальшивая модель должна вызвать инструмент');
     assert.ok(done, 'done должен прийти');
   } finally {
+    await rm(abDir, { recursive: true, force: true });
+  }
+});
+
+test('ошибка провайдера попадает в результат, а не превращается в «0 вызовов»', async () => {
+  // Реальный случай: HydraAI отказал по 400 «tools not supported», а эксперимент
+  // показал «модель не умеет tool calling» — причина терялась в runOne.
+  const server = http.createServer((_req, res) => {
+    res.writeHead(400, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: 'tools is not supported by this model' } }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const port = (server.address() as AddressInfo).port;
+  const abDir = await fakeTaskDir();
+  try {
+    const results: AbResult[] = [];
+    await runAbMatrix({
+      settings: { apiKey: 'k', models: ['m1'], tasks: ['alpha'], runs: 1, baseURL: `http://127.0.0.1:${port}/v1` },
+      abDir,
+      workRoot: path.join(abDir, 'work'),
+      signal: { aborted: false },
+      progress: {
+        start: () => undefined,
+        runStart: () => undefined,
+        runEnd: (r) => results.push(r),
+        done: () => undefined,
+        error: () => undefined,
+      },
+    });
+    assert.equal(results.length, 2);
+    for (const r of results) {
+      assert.equal(r.stopReason, 'error', 'отказ API — это упавший прогон');
+      assert.match(String(r.error), /tools is not supported/, 'причина обязана дойти до результата');
+    }
+  } finally {
+    server.close();
     await rm(abDir, { recursive: true, force: true });
   }
 });

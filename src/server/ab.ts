@@ -305,6 +305,8 @@ async function runOne(
     const cost = estimateCost(usage, price);
     return {
       ...base,
+      // В пробном прогоне модель фальшивая и ничего не создаёт: «нет файла»
+      // здесь — ожидаемо, поэтому текст проверки заменяем объяснением.
       passed: dryRun ? true : checked.passed,
       turns: result.turns,
       inputTokens: usage.inputTokens,
@@ -313,7 +315,9 @@ async function runOne(
       elapsedMs: Date.now() - started,
       stopReason: result.stopReason,
       ...(runError ? { error: runError } : {}),
-      verifyOutput: checked.output,
+      verifyOutput: settings.dry
+        ? 'пробный прогон: модель фальшивая, файлы не создаются — проверка ожидаемо не проходит'
+        : checked.output,
       ...(toolErrors.length ? { toolErrors } : {}),
       maxTurns: profile.maxTurns,
       shell: shell.label,

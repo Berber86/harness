@@ -212,6 +212,25 @@ export function formatNetworkError(error: unknown): Error {
 const RETRYABLE_STATUSES = new Set([502, 503, 504]);
 
 /**
+ * DNS failure is not a glitch that a retry fixes: `ENOTFOUND` means the name does
+ * not resolve at all (VPN off, DNS down, no internet). Retrying it just adds
+ * seconds and, worse, hides the real reason behind a generic «fetch failed».
+ */
+function isDnsFailure(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current && typeof current === 'object' && !seen.has(current)) {
+    seen.add(current);
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === 'string' && (code === 'ENOTFOUND' || code === 'EAI_AGAIN')) return true;
+    const message = (current as { message?: unknown }).message;
+    if (typeof message === 'string' && /ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(message)) return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+/**
  * Retries transient pre-stream network/socket failures (e.g. stale keep-alive
  * ECONNRESET) and 502/503/504 gateway glitches.
  */
@@ -250,6 +269,8 @@ export async function fetchWithRetry(
     } catch (error) {
       if (init.signal?.aborted) throw error;
       lastError = error;
+      // DNS не лечится повтором: сразу отдаём понятную причину.
+      if (isDnsFailure(error)) break;
       if (attempt < maxRetries) {
         await sleep(baseDelay * (attempt + 1), init.signal ?? undefined);
         continue;

@@ -3,6 +3,7 @@ import http from 'node:http';
 import { test } from 'node:test';
 import { anthropicProvider, openaiCompatibleProvider, toOpenAIMessages } from '../src/index.js';
 import type { ProviderStreamEvent } from '../src/index.js';
+import { fetchWithRetry } from '../src/providers/fetch-retry.js';
 import { collect } from './helpers.js';
 
 function sseResponse(chunks: Array<[string, unknown]>): Response {
@@ -207,4 +208,26 @@ test('OpenAI-compatible provider streams over built-in long-timeout HTTP transpo
   } finally {
     await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
   }
+});
+
+test('DNS-ошибка не повторяется и не прячет причину', async () => {
+  // ENOTFOUND — это не сетевой сбой-глюк: имя не резолвится (VPN/интернет).
+  // Повтор тратит секунды, а главное — раньше текст ошибки терялся.
+  let calls = 0;
+  const failing = (async () => {
+    calls += 1;
+    const error = new Error('fetch failed');
+    (error as { cause?: unknown }).cause = Object.assign(new Error('getaddrinfo ENOTFOUND api.hydraai.ru'), {
+      code: 'ENOTFOUND',
+    });
+    throw error;
+  }) as unknown as typeof fetch;
+
+  const started = Date.now();
+  await assert.rejects(
+    fetchWithRetry(failing, 'https://api.hydraai.ru/v1/chat/completions', {}),
+    /ENOTFOUND/,
+  );
+  assert.equal(calls, 1, 'DNS-ошибка не должна повторяться');
+  assert.ok(Date.now() - started < 2_000, 'без лишних пауз');
 });
